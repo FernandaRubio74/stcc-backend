@@ -24,6 +24,20 @@ enum ProjectRole {
   viewer
 }
 
+// Estado de una invitación a un proyecto (US-045).
+//
+// EXPIRED no se escribe al vencer (no hay proceso que barra la tabla): se
+// deriva de `expires_at` al leer, y el servicio solo lo persiste cuando
+// alguien intenta operar sobre una invitación ya vencida. Así el estado
+// guardado nunca contradice la fecha.
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELED
+  EXPIRED
+}
+
 // Etapas del wizard conversacional (EPIC-05). Se van agregando a medida que
 // se implementan los sprints siguientes (modelo de datos, spec de API, etc.).
 enum DefinitionStage {
@@ -109,6 +123,8 @@ model User {
   authoredTestPlanVersions TestPlanVersion[]    @relation("TestPlanVersionAuthor")
   approvedTestPlanVersions TestPlanVersion[]    @relation("TestPlanVersionApprover")
   authoredDocuments       GeneratedDocument[]   @relation("GeneratedDocumentAuthor")
+  receivedInvitations     ProjectInvitation[]   @relation("InvitationInvitedUser")
+  sentInvitations         ProjectInvitation[]   @relation("InvitationInvitedBy")
 
   // Evita que dos usuarios locales/SSO compartan la misma identidad externa
   @@unique([authProvider, providerId], map: "uq_user_provider")
@@ -134,7 +150,8 @@ model Project {
   createdById String @map("created_by") @db.Uuid
   createdBy   User   @relation("ProjectCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
-  members ProjectMember[]
+  members     ProjectMember[]
+  invitations ProjectInvitation[]
 
   definition         ProjectDefinition?
   definitionMessages DefinitionMessage[]
@@ -171,6 +188,52 @@ model ProjectMember {
   // Un usuario no puede tener más de una membresía activa por proyecto
   @@unique([userId, projectId], map: "uq_project_member")
   @@map("project_members")
+}
+
+/// Invitación a un proyecto, con consentimiento del invitado (US-045).
+///
+/// Antes `inviteMember` creaba el ProjectMember directo: el invitado quedaba
+/// dentro de un proyecto sin haber aceptado nada. Ahora la membresía se crea
+/// recién al aceptar.
+///
+/// Se invita por EMAIL y no por usuario: así se puede invitar a alguien que
+/// todavía no tiene cuenta, y la invitación se resuelve cuando se registra
+/// (o entra por SSO) con ese email. `invitedUserId` se llena solo si ya
+/// existía la cuenta, como atajo de búsqueda; el email normalizado es la
+/// fuente de verdad.
+model ProjectInvitation {
+  id String @id @default(uuid()) @db.Uuid
+
+  projectId String  @map("project_id") @db.Uuid
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  /// Siempre en minúsculas (lo normaliza el servicio): el email es la clave
+  /// de la invitación y "Ana@x.com" tiene que encontrar la de "ana@x.com".
+  email String @db.VarChar(255)
+
+  /// Solo si ya existe la cuenta. SetNull y no Cascade: si el usuario se
+  /// borra, la invitación sigue válida para ese email.
+  invitedUserId String? @map("invited_user_id") @db.Uuid
+  invitedUser   User?   @relation("InvitationInvitedUser", fields: [invitedUserId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  role   ProjectRole      @default(viewer)
+  status InvitationStatus @default(PENDING)
+
+  /// SHA-256 del token, nunca el token en claro: si se filtra la tabla, no
+  /// se pueden aceptar invitaciones ajenas. Mismo criterio que passwordHash.
+  tokenHash String @unique @map("token_hash") @db.VarChar(64)
+
+  invitedById String? @map("invited_by") @db.Uuid
+  invitedBy   User?   @relation("InvitationInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  respondedAt DateTime? @map("responded_at") @db.Timestamptz
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz
+
+  /// Para "mis invitaciones pendientes" y para la lista del proyecto.
+  @@index([email, status])
+  @@index([projectId, status])
+  @@map("project_invitations")
 }
 
 // ------------------------------------------------------------
