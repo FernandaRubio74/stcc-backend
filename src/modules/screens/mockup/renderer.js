@@ -12,6 +12,7 @@
 const { esc, join } = require('./html');
 const { buildTokens } = require('./tokens');
 const { buildStyles } = require('./styles');
+const { STATES_POR_DEFECTO } = require('./layout.schema');
 const c = require('./components');
 
 const VIEWPORTS = { desktop: 1280, mobile: 390 };
@@ -96,8 +97,34 @@ function deriveLayout(screen) {
   };
 }
 
+/**
+ * Rellena lo que el renderizador da por sentado que existe.
+ *
+ * Es necesario porque un `layout` leido de la base NO vuelve a pasar por
+ * zod: se guarda como JSON y se lee tal cual. Los defaults del schema solo
+ * se aplican en el momento de la generacion, asi que una version guardada
+ * (o un layout escrito a mano) puede no traer `states`, y el renderizador
+ * hace `esc(states.loadingLabel)` sin respaldo - con `esc(undefined)`
+ * devolviendo cadena vacia, el estado de carga se dibujaba sin ningun texto.
+ *
+ * Validar con zod en cada lectura seria mas caro y, peor, haria fallar el
+ * render de un layout viejo imperfecto en vez de mostrarlo. Rellenar es lo
+ * que mantiene vivas las versiones ya guardadas.
+ */
+function withDefaults(layout) {
+  return {
+    ...layout,
+    blocks: layout.blocks || [],
+    secondaryActions: layout.secondaryActions || [],
+    breadcrumbs: layout.breadcrumbs || [],
+    annotations: layout.annotations || [],
+    roles: layout.roles || [],
+    states: { ...STATES_POR_DEFECTO, ...(layout.states || {}) },
+  };
+}
+
 function layoutOf(screen) {
-  return screen.layout || deriveLayout(screen);
+  return screen.layout ? withDefaults(screen.layout) : deriveLayout(screen);
 }
 
 /** Indices de anotacion: se asignan en orden de aparicion, de forma estable. */
@@ -251,4 +278,4 @@ function renderScreenVariants(screen, options = {}) {
   return result;
 }
 
-module.exports = { renderScreenMockup, renderScreenVariants, deriveLayout, layoutOf, CSP, VIEWPORTS, join };
+module.exports = { renderScreenMockup, renderScreenVariants, deriveLayout, layoutOf, withDefaults, CSP, VIEWPORTS, join };
