@@ -128,16 +128,34 @@ async function consumeRunnerEvents(runner, { userId, sessionId, newMessage, abor
   return finalText;
 }
 
-async function runAgentTurnOnce({ name, systemPrompt, messages, maxOutputTokens }, deps = {}) {
+/**
+ * Config de razonamiento para Gemini.
+ *
+ * Se omite por completo si no hay nivel, en vez de mandar un objeto vacio:
+ * asi el modelo usa su default y el camino de Azure (que ignora este campo)
+ * queda igual que antes.
+ *
+ * `thinkingLevel` y no `thinkingBudget`: ver el comentario en config/env.js,
+ * la API acepta el budget pero lo ignora para este modelo.
+ */
+function thinkingConfigFor(thinkingLevel) {
+  if (!thinkingLevel) return {};
+  return { thinkingConfig: { thinkingLevel } };
+}
+
+async function runAgentTurnOnce({ name, systemPrompt, messages, maxOutputTokens, thinkingLevel }, deps = {}) {
   const model = selectModel({ maxOutputTokens, deps });
   const agent = new Agent({
     name,
     model,
     instruction: escapeInstructionBraces(systemPrompt),
-    // Fuerza JSON valido en Gemini (equivalente al response_format:
-    // json_object que ya usa Azure dentro de ai.client.js); AzureFoundryLlm
-    // ignora este campo, asi que es inocuo para ese camino.
-    generateContentConfig: { responseMimeType: 'application/json' },
+    generateContentConfig: {
+      // Fuerza JSON valido en Gemini (equivalente al response_format:
+      // json_object que ya usa Azure dentro de ai.client.js); AzureFoundryLlm
+      // ignora este campo, asi que es inocuo para ese camino.
+      responseMimeType: 'application/json',
+      ...thinkingConfigFor(deps.thinkingLevel ?? thinkingLevel),
+    },
   });
 
   const sessionService = new InMemorySessionService();
@@ -187,7 +205,7 @@ async function runAgentTurnOnce({ name, systemPrompt, messages, maxOutputTokens 
 }
 
 /**
- * @param {{name: string, systemPrompt: string, messages: Array<{role: 'user'|'assistant', content: string}>, maxOutputTokens?: number}} params
+ * @param {{name: string, systemPrompt: string, messages: Array<{role: 'user'|'assistant', content: string}>, maxOutputTokens?: number, thinkingLevel?: 'minimal'|'low'|'medium'|'high'}} params
  *   `messages` sigue la misma convencion que ya usaba ai.client.js: el
  *   ultimo elemento es el turno nuevo, los anteriores son el historial.
  * @param {object} [deps] se reenvia a AzureFoundryLlm -> completeWithRetry

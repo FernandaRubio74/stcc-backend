@@ -100,7 +100,9 @@ docker compose down -v            # bajar y borrar el volumen de la base
 |---|---|---|
 | `PORT` | Puerto del servidor | `3000` |
 | `DATABASE_URL` | Cadena de conexión a PostgreSQL | `postgresql://user:pass@localhost:5432/ideator` |
-| `JWT_SECRET` | Clave de firma de tokens | `(generar valor seguro)` |
+| `JWT_RSA_PRIVATE_KEY` | Clave privada RSA del token de sesión (JWE), con los saltos escapados como `
+` | `(generar, ver .env.example)` |
+| `JWT_RSA_PUBLIC_KEY` | Clave pública RSA del par | `(generar, ver .env.example)` |
 | `JWT_EXPIRES_IN` | Expiración del token | `1d` |
 | `SSO_CLIENT_ID` | Client ID del proveedor OAuth2/OIDC | — |
 | `SSO_CLIENT_SECRET` | Client Secret del proveedor OAuth2/OIDC | — |
@@ -110,8 +112,19 @@ docker compose down -v            # bajar y borrar el volumen de la base
 | `AI_DEPLOYMENT` | Nombre del deployment/modelo a usar | `gpt-5` |
 | `AI_TIMEOUT_MS` | Timeout por llamada a la IA | `90000` |
 | `AI_MAX_RETRIES` | Reintentos ante fallas transitorias | `1` |
+| `GEMINI_API_KEY` | API key de Google AI Studio | — |
+| `GEMINI_MODEL` | Modelo a usar; el default del código es `gemini-3.5-flash` | `gemini-3.5-flash` |
+| `GEMINI_THINKING_LEVEL_TASK` | Razonamiento al generar artefactos: `minimal`/`low`/`medium`/`high` | `medium` |
+| `GEMINI_THINKING_LEVEL_CHAT` | Razonamiento en el wizard conversacional | `minimal` |
+| `GOOGLE_CLOUD_PROJECT` | Proyecto de GCP; si está, se usa Vertex AI en vez de la API key | — |
 | `FRONTEND_URL` | Origen permitido por CORS | `http://localhost:5173` |
 | `NODE_ENV` | Entorno de ejecución | `development` |
+
+El modelo de IA y los niveles de razonamiento se eligieron midiendo latencia y validez del JSON
+contra la API real: la comparación, los números y cómo repetirla están en
+[`docs/MODELO-IA.md`](./docs/MODELO-IA.md). Un nivel de razonamiento inválido hace fallar el
+arranque a propósito, para que no se manifieste como un error genérico de IA en la primera
+generación.
 
 Nunca commitear el archivo `.env`. Usar siempre `.env.example` como plantilla sin valores reales.
 `tests/unit/env-example.test.js` falla si el código lee una variable que no está documentada
@@ -163,6 +176,8 @@ Ver [`CONTRIBUTING.md`](./CONTRIBUTING.md) para flujo de ramas, convención de c
 ## Documentación relacionada
 
 - Decisiones de arquitectura: [`docs/adr/`](./docs/adr/README.md)
+- Modelo de IA (elección medida y cómo cambiarlo): [`docs/MODELO-IA.md`](./docs/MODELO-IA.md)
+- Despliegue paso a paso (Neon, Render, Vercel): [`docs/DESPLIEGUE.md`](./docs/DESPLIEGUE.md)
 - Auditoría de seguridad: [`docs/security/audit-endpoints.md`](./docs/security/audit-endpoints.md)
 - Retrospectiva final del proyecto: [`docs/retrospectiva.md`](./docs/retrospectiva.md)
 - Modelo de datos (ER, políticas de cascada): [`docs/database/README.md`](./docs/database/README.md)
