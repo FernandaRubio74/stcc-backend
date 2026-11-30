@@ -38,6 +38,11 @@ const RULE_STAGES = {
   DATA_MODEL: 'data-model',
   API_SPEC: 'api-spec',
   SCREENS: 'screens',
+  // Estas dos no participan de las reglas de coherencia cruzada (nada se
+  // compara contra ellas), pero si del chequeo de etapas desactualizadas
+  // (ver consistency.service.js:findStaleStages), que necesita su etiqueta.
+  ARCHITECTURE: 'architecture',
+  TESTING: 'testing',
 };
 
 const STAGE_LABELS = {
@@ -45,6 +50,8 @@ const STAGE_LABELS = {
   [RULE_STAGES.DATA_MODEL]: 'el modelo de datos',
   [RULE_STAGES.API_SPEC]: 'la especificacion de API',
   [RULE_STAGES.SCREENS]: 'el mapa de pantallas',
+  [RULE_STAGES.ARCHITECTURE]: 'la arquitectura',
+  [RULE_STAGES.TESTING]: 'el plan de pruebas',
 };
 
 // Tipos escalares genericos que el prompt del modelo de datos declara como

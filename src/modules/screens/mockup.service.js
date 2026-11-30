@@ -13,7 +13,7 @@
  * que el usuario esta mirando en la etapa, igual que el resto de la pagina.
  */
 const defaultPrisma = require('../../database/client');
-const { renderScreenMockup, VIEWPORTS } = require('./mockup/renderer');
+const { renderScreenMockup, renderScreenVariants, VIEWPORTS } = require('./mockup/renderer');
 const { getScreenMapState } = require('./screens.service');
 const { ScreenNotFoundError, NoCurrentContentError } = require('./screens.errors');
 
@@ -169,12 +169,19 @@ async function buildMockupBundle(projectId, deps = {}) {
   const sections = screens.map((screen) => screen.name);
   const entries = [];
 
+  // renderScreenVariants devuelve los 4 estados por viewport. El estado
+  // normal queda en la raiz de su carpeta (es el que se abre al navegar
+  // desde el indice) y los otros tres en "estados/", para que el paquete
+  // sirva para mostrar tambien como se ve la pantalla vacia o con error sin
+  // llenar de ruido el nivel principal.
   screens.forEach((screen) => {
     const slug = slugify(screen.name);
-    Object.keys(VIEWPORTS).forEach((viewport) => {
-      entries.push({
-        name: `${viewport}/${slug}.html`,
-        content: renderScreenMockup(screen, { projectName, sections, viewport, state: 'normal' }),
+    const variantes = renderScreenVariants(screen, { projectName, sections });
+
+    Object.entries(variantes).forEach(([viewport, porEstado]) => {
+      Object.entries(porEstado).forEach(([state, html]) => {
+        const nombre = state === 'normal' ? `${viewport}/${slug}.html` : `${viewport}/estados/${slug}-${state}.html`;
+        entries.push({ name: nombre, content: html });
       });
     });
   });

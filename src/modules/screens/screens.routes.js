@@ -1,4 +1,5 @@
 const { Router } = require('express');
+const { aiRateLimit } = require('../ai/aiRateLimit');
 const { validate } = require('../../common/middlewares/validate');
 const { requireAuth } = require('../../common/middlewares/auth.middleware');
 const { requireProjectMembership } = require('../../common/middlewares/project-member.middleware');
@@ -32,6 +33,7 @@ router.post(
   '/:projectId/screens/generate',
   requireProjectMembership,
   requireRole(['owner', 'editor']),
+  aiRateLimit,
   generateScreenMapController
 );
 
@@ -39,6 +41,7 @@ router.post(
   '/:projectId/screens/refine',
   requireProjectMembership,
   requireRole(['owner', 'editor']),
+  aiRateLimit,
   validate(refineInstructionSchema),
   refineScreensController
 );

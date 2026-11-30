@@ -36,21 +36,12 @@ class NotInvitationRecipientError extends Error {}
 class AlreadyMemberError extends Error {}
 
 /**
- * Ojo con `project.name`: NO se puede traer con un select anidado.
- *
- * El cifrado de datos en reposo (database/fieldEncryption.js) es una
- * extension de Prisma que descifra solo cuando el modelo de PRIMER NIVEL de
- * la consulta esta en FIELD_CONFIG. `Project` lo esta, pero al consultar
- * `projectInvitation` con un `project: { select: { name: true } }` anidado,
- * el modelo de primer nivel es ProjectInvitation - que no esta en
- * FIELD_CONFIG - asi que el nombre vuelve como el sobre JSON cifrado y se
- * le serviria asi al cliente.
- *
- * Por eso aca solo se trae el id del proyecto, y los nombres se resuelven
- * con una consulta de primer nivel a `project` (ver attachProjectNames),
- * que si pasa por el descifrado.
- *
- * `invitedBy` si se puede anidar: User no tiene campos cifrados.
+ * `project.name` esta cifrado en reposo, y traerlo por una relacion anidada
+ * funciona desde que se corrigio la extension de cifrado (ver
+ * database/fieldEncryption.js): antes solo descifraba cuando el modelo de
+ * primer nivel estaba en FIELD_CONFIG, asi que este select devolvia el sobre
+ * cifrado. Hay tests de esa correccion en
+ * tests/unit/fieldEncryption.nested.test.js.
  */
 const INVITATION_SELECT = {
   id: true,
@@ -61,31 +52,9 @@ const INVITATION_SELECT = {
   respondedAt: true,
   expiresAt: true,
   projectId: true,
+  project: { select: { id: true, name: true } },
   invitedBy: { select: { id: true, email: true, fullName: true } },
 };
-
-/**
- * Completa `project: { id, name }` con una consulta de primer nivel, que es
- * la unica que descifra el nombre. Se hace en lote para no pagar una
- * consulta por invitacion.
- */
-async function attachProjectNames(invitations, prisma) {
-  const lista = Array.isArray(invitations) ? invitations : [invitations];
-  const ids = [...new Set(lista.map((invitation) => invitation.projectId))];
-
-  const projects = await prisma.project.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, name: true },
-  });
-  const porId = new Map(projects.map((project) => [project.id, project.name]));
-
-  const completadas = lista.map(({ projectId, ...invitation }) => ({
-    ...invitation,
-    project: { id: projectId, name: porId.get(projectId) ?? '' },
-  }));
-
-  return Array.isArray(invitations) ? completadas : completadas[0];
-}
 
 /**
  * El email es la clave de la invitacion, asi que se normaliza siempre:
@@ -211,18 +180,16 @@ async function sendInvitation({ projectId, email, role, invitedById }, deps = {}
     });
   });
 
-  const completa = await attachProjectNames(invitation, prisma);
-
   await notifier({
     email: normalizedEmail,
-    projectName: completa.project.name,
-    inviterName: completa.invitedBy?.fullName || 'Un miembro del proyecto',
-    role: completa.role,
-    acceptUrl: buildAcceptUrl(completa.id, token),
-    expiresAt: completa.expiresAt,
+    projectName: invitation.project.name,
+    inviterName: invitation.invitedBy?.fullName || 'Un miembro del proyecto',
+    role: invitation.role,
+    acceptUrl: buildAcceptUrl(invitation.id, token),
+    expiresAt: invitation.expiresAt,
   });
 
-  return serialize(completa, now);
+  return serialize(invitation, now);
 }
 
 /**
@@ -246,8 +213,7 @@ async function listMyInvitations(user, deps = {}) {
     orderBy: { createdAt: 'desc' },
   });
 
-  const completas = await attachProjectNames(invitations, prisma);
-  return completas.map((invitation) => serialize(invitation, now));
+  return invitations.map((invitation) => serialize(invitation, now));
 }
 
 /** Invitaciones de un proyecto, para que el owner vea el estado de cada una. */
@@ -261,8 +227,7 @@ async function listProjectInvitations(projectId, deps = {}) {
     orderBy: { createdAt: 'desc' },
   });
 
-  const completas = await attachProjectNames(invitations, prisma);
-  return completas.map((invitation) => serialize(invitation, now));
+  return invitations.map((invitation) => serialize(invitation, now));
 }
 
 /**
@@ -368,7 +333,7 @@ async function acceptInvitation(invitationId, user, deps = {}) {
       select: INVITATION_SELECT,
     });
 
-    return serialize(await attachProjectNames(actualizada, tx), now);
+    return serialize(actualizada, now);
   });
 }
 
@@ -386,7 +351,7 @@ async function rejectInvitation(invitationId, user, deps = {}) {
     select: INVITATION_SELECT,
   });
 
-  return serialize(await attachProjectNames(actualizada, prisma), now);
+  return serialize(actualizada, now);
 }
 
 /** Busca una invitacion del proyecto. 404 uniforme si es de otro proyecto. */
@@ -422,7 +387,7 @@ async function cancelInvitation(projectId, invitationId, deps = {}) {
     select: INVITATION_SELECT,
   });
 
-  return serialize(await attachProjectNames(actualizada, prisma), now);
+  return serialize(actualizada, now);
 }
 
 /**
@@ -445,14 +410,11 @@ async function resendInvitation(projectId, invitationId, deps = {}) {
 
   const { token, tokenHash } = createToken();
 
-  const actualizada = await attachProjectNames(
-    await prisma.projectInvitation.update({
-      where: { id: invitationId },
-      data: { tokenHash, expiresAt: expiryFromNow(now) },
-      select: INVITATION_SELECT,
-    }),
-    prisma
-  );
+  const actualizada = await prisma.projectInvitation.update({
+    where: { id: invitationId },
+    data: { tokenHash, expiresAt: expiryFromNow(now) },
+    select: INVITATION_SELECT,
+  });
 
   await notifier({
     email: actualizada.email,

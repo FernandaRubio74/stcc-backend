@@ -17,10 +17,12 @@ const reviewRoutes = require('./modules/review/review.routes');
 const documentsRoutes = require('./modules/documents/documents.routes');
 const healthRoutes = require('./modules/health/health.routes');
 const { requestLogger } = require('./common/middlewares/request-logger.middleware');
+const { securityHeaders } = require('./common/middlewares/security-headers.middleware');
 const { logger } = require('./common/utils/logger');
 
 const app = express();
 
+app.use(securityHeaders);
 app.use(cors({ origin: env.frontendUrl }));
 app.use(express.json());
 

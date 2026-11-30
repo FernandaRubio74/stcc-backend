@@ -344,6 +344,32 @@ describe('GET /projects/:projectId/screens/mockups/download', () => {
     expect(res.body.slice(0, 2).toString()).toBe('PK');
   });
 
+  test('el paquete incluye los 4 estados por viewport y un indice', async () => {
+    const owner = await crearUsuario('zip3@ideator.com');
+    const project = await crearProyecto(tokenDe(owner.id));
+    await crearMapa(project.id, owner.id, [PANTALLA_CON_LAYOUT]);
+
+    const { buildMockupBundle } = require('../../src/modules/screens/mockup.service');
+    const entradas = await buildMockupBundle(project.id);
+    const nombres = entradas.map((entrada) => entrada.name);
+
+    // El estado normal en la raiz de su carpeta (es el que abre el indice) y
+    // los otros tres en "estados/", para no llenar de ruido el nivel
+    // principal.
+    expect(nombres).toContain('desktop/envios-del-dia.html');
+    expect(nombres).toContain('mobile/envios-del-dia.html');
+    expect(nombres).toContain('desktop/estados/envios-del-dia-empty.html');
+    expect(nombres).toContain('desktop/estados/envios-del-dia-error.html');
+    expect(nombres).toContain('desktop/estados/envios-del-dia-loading.html');
+    expect(nombres).toContain('indice.html');
+
+    const indice = entradas.find((entrada) => entrada.name === 'indice.html');
+    expect(indice.content).toContain('Envios del dia');
+    expect(indice.content).toContain('desktop/envios-del-dia.html');
+    // El indice tambien es HTML servido: sin scripts.
+    expect(indice.content).not.toMatch(/<script/i);
+  });
+
   test('409 antes de escribir el zip si todavia no hay mapa', async () => {
     const owner = await crearUsuario('zip2@ideator.com');
     const project = await crearProyecto(tokenDe(owner.id));
