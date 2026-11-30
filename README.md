@@ -177,6 +177,8 @@ Ver [`CONTRIBUTING.md`](./CONTRIBUTING.md) para flujo de ramas, convención de c
 
 - Decisiones de arquitectura: [`docs/adr/`](./docs/adr/README.md)
 - Modelo de IA (elección medida y cómo cambiarlo): [`docs/MODELO-IA.md`](./docs/MODELO-IA.md)
+- Revisión transversal del proyecto (hallazgos y decisiones): [`docs/REVISION-TRANSVERSAL.md`](./docs/REVISION-TRANSVERSAL.md)
+- Revisión del motor de consistencia: [`docs/revision-motor-consistencia.md`](./docs/revision-motor-consistencia.md)
 - Despliegue paso a paso (Neon, Render, Vercel): [`docs/DESPLIEGUE.md`](./docs/DESPLIEGUE.md)
 - Auditoría de seguridad: [`docs/security/audit-endpoints.md`](./docs/security/audit-endpoints.md)
 - Retrospectiva final del proyecto: [`docs/retrospectiva.md`](./docs/retrospectiva.md)
