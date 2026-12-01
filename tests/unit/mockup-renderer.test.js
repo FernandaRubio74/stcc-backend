@@ -144,6 +144,35 @@ describe('seguridad del HTML', () => {
   });
 });
 
+describe('tema', () => {
+  // Los colores viven en variables CSS justamente para poder redefinirlos
+  // en modo oscuro sin duplicar una sola regla.
+  test('define los colores como variables y los redefine para modo oscuro', () => {
+    const html = renderScreenMockup(PANTALLA_COMPLETA, OPCIONES);
+
+    expect(html).toContain(':root {');
+    expect(html).toContain('--n-surface:');
+    expect(html).toContain('@media (prefers-color-scheme: dark)');
+    // color-scheme hace que el navegador dibuje controles y scrollbars
+    // acordes al tema.
+    expect(html).toContain('color-scheme: light dark');
+  });
+
+  test('el CSS usa las variables, no valores de color sueltos en las reglas', () => {
+    const html = renderScreenMockup(PANTALLA_COMPLETA, OPCIONES);
+    const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
+    // Fuera del bloque :root y del override oscuro no deberia haber hex.
+    const reglas = css.slice(css.indexOf('*, *::before'));
+
+    expect(reglas).toContain('var(--n-text)');
+    expect(reglas).not.toMatch(/color:\s*#[0-9a-f]{6}/i);
+  });
+
+  test('sigue sin cargar ningun recurso externo', () => {
+    expect(renderScreenMockup(PANTALLA_COMPLETA, OPCIONES)).not.toMatch(/https?:\/\//);
+  });
+});
+
 describe('renderScreenVariants', () => {
   test('devuelve los 4 estados en los 2 viewports', () => {
     const variantes = renderScreenVariants(PANTALLA_COMPLETA, OPCIONES);
