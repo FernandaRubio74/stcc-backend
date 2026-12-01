@@ -154,17 +154,38 @@ const blockSchema = z.discriminatedUnion('kind', [
  * renderizador pone textos por defecto en español: los 4 estados tienen que
  * existir SIEMPRE en toda pantalla.
  */
+const STATES_POR_DEFECTO = {
+  loadingLabel: 'Cargando…',
+  emptyTitle: 'Todavía no hay datos',
+  emptyBody: '',
+  errorTitle: 'No se pudo cargar la información',
+  errorBody: '',
+  successMessage: '',
+};
+
+/**
+ * Ojo con el default: tiene que ser el objeto COMPLETO, no `{}`.
+ *
+ * Con `.optional().default({})`, un layout que no trae `states` recibia `{}`
+ * tal cual, sin pasar por los defaults de los campos de adentro. El
+ * renderizador hace `esc(states.loadingLabel)` sin respaldo, y `esc(undefined)`
+ * devuelve cadena vacia: el estado de carga se dibujaba sin ningun texto, en
+ * vez de "Cargando…". Lo mismo el titulo del estado vacio y el de error.
+ *
+ * Es ademas el caso MAS probable, porque es el que se da cuando la IA omite
+ * `states` - justo lo que el schema deberia estar cubriendo.
+ */
 const statesSchema = z
   .object({
-    loadingLabel: z.string().optional().default('Cargando…'),
-    emptyTitle: z.string().optional().default('Todavía no hay datos'),
-    emptyBody: z.string().optional().default(''),
-    errorTitle: z.string().optional().default('No se pudo cargar la información'),
-    errorBody: z.string().optional().default(''),
-    successMessage: z.string().optional().default(''),
+    loadingLabel: z.string().optional().default(STATES_POR_DEFECTO.loadingLabel),
+    emptyTitle: z.string().optional().default(STATES_POR_DEFECTO.emptyTitle),
+    emptyBody: z.string().optional().default(STATES_POR_DEFECTO.emptyBody),
+    errorTitle: z.string().optional().default(STATES_POR_DEFECTO.errorTitle),
+    errorBody: z.string().optional().default(STATES_POR_DEFECTO.errorBody),
+    successMessage: z.string().optional().default(STATES_POR_DEFECTO.successMessage),
   })
   .optional()
-  .default({});
+  .default({ ...STATES_POR_DEFECTO });
 
 const annotationSchema = z.object({
   target: z.string().min(1),
@@ -193,6 +214,7 @@ const screenLayoutSchema = z.object({
 
 module.exports = {
   screenLayoutSchema,
+  STATES_POR_DEFECTO,
   blockSchema,
   actionSchema,
   fieldSchema,

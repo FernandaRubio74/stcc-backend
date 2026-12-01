@@ -127,12 +127,93 @@ function decryptRecord(model, record) {
   return record;
 }
 
+/** Tope de recursion: evita un ciclo si alguna vez llega un grafo con ida y vuelta. */
+const MAX_NESTED_DEPTH = 6;
+
+/** Valores que NO son estructuras a recorrer, aunque typeof sea 'object'. */
+function esHoja(value) {
+  return value === null || value instanceof Date || Buffer.isBuffer(value);
+}
+
+/**
+ * Descifra los sobres que vengan en RELACIONES anidadas.
+ *
+ * El problema que resuelve: la extension solo descifraba cuando el modelo de
+ * PRIMER NIVEL de la consulta estaba en FIELD_CONFIG. Un select anidado -
+ * por ejemplo pedir `projectInvitation` con `project: { select: { name:
+ * true } }` - devolvia el nombre como el sobre JSON cifrado, y se le
+ * serviria asi al cliente. No era un bug vivo (ningun codigo hacia esas
+ * lecturas) pero era una trampa para el proximo que las escribiera, y el
+ * sintoma es confuso: un campo que "a veces" viene cifrado.
+ *
+ * Se recorre guiado por el SOBRE y no por el modelo, porque la extension de
+ * Prisma no expone a que modelo corresponde cada relacion. El sobre es
+ * autodescriptivo (`__enc`), asi que reconocerlo no necesita ese dato.
+ *
+ * Importante: NO se recorren los campos que ya figuran en FIELD_CONFIG del
+ * modelo. Esos ya los descifro `decryptRecord`, y volver a entrar ahi
+ * significaria recorrer datos del usuario (entidades, pantallas, contenido
+ * de documentos) intentando interpretar cada string como un sobre. Ademas de
+ * costoso, es exactamente el tipo de reinterpretacion que conviene evitar.
+ */
+function decryptNested(value, depth = 0) {
+  if (depth > MAX_NESTED_DEPTH || esHoja(value) || typeof value !== 'object') return value;
+
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => {
+      value[index] = decryptNested(item, depth + 1);
+    });
+    return value;
+  }
+
+  if (isEnvelope(value)) return fromEnvelope(value);
+
+  Object.keys(value).forEach((key) => {
+    const actual = value[key];
+    if (typeof actual === 'string') {
+      // Un string solo se toca si de verdad es un sobre serializado;
+      // decryptStringField devuelve el original si no lo es.
+      value[key] = decryptStringField(actual);
+    } else if (typeof actual === 'object' && !esHoja(actual)) {
+      value[key] = decryptNested(actual, depth + 1);
+    }
+  });
+
+  return value;
+}
+
+/** Claves a saltear en el recorrido anidado: ya las descifro decryptRecord. */
+function camposPropios(model) {
+  const config = FIELD_CONFIG[model];
+  if (!config) return new Set();
+  return new Set([...config.json, ...config.string]);
+}
+
+function decryptRelations(model, record) {
+  if (esHoja(record) || typeof record !== 'object') return record;
+
+  const propios = camposPropios(model);
+  Object.keys(record).forEach((key) => {
+    if (propios.has(key)) return;
+    const actual = record[key];
+    if (typeof actual === 'object' && !esHoja(actual)) {
+      record[key] = decryptNested(actual, 1);
+    }
+  });
+
+  return record;
+}
+
 function decryptResult(model, result) {
   if (Array.isArray(result)) {
-    result.forEach((item) => decryptRecord(model, item));
+    result.forEach((item) => {
+      decryptRecord(model, item);
+      decryptRelations(model, item);
+    });
     return result;
   }
-  return decryptRecord(model, result);
+  decryptRecord(model, result);
+  return decryptRelations(model, result);
 }
 
 const SINGLE_DATA_WRITE_OPS = new Set(['create', 'update']);
@@ -160,7 +241,13 @@ function withFieldEncryption(prismaClient) {
 
           const result = await query(args);
 
-          if (FIELD_CONFIG[model] && result) {
+          // Se descifra SIEMPRE, no solo cuando el modelo de primer nivel
+          // esta en FIELD_CONFIG: justamente el caso que fallaba era
+          // consultar un modelo sin campos cifrados (ej. projectInvitation)
+          // que trae una relacion con campos cifrados (project.name). Para
+          // un modelo sin config y sin relaciones cifradas, el recorrido no
+          // encuentra ningun sobre y no cambia nada.
+          if (result) {
             decryptResult(model, result);
           }
 
@@ -171,4 +258,4 @@ function withFieldEncryption(prismaClient) {
   });
 }
 
-module.exports = { withFieldEncryption, FIELD_CONFIG };
+module.exports = { withFieldEncryption, FIELD_CONFIG, decryptResult, decryptNested, isEnvelope };

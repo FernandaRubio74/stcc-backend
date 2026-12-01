@@ -19,3 +19,13 @@ coverage/
 dist/
 build/
 *.log
+
+# Variantes locales de entorno (.env.example SI va versionado)
+.env.local
+.env.*.local
+
+# Salida de herramientas que corrieron con una ruta mal armada. Un archivo
+# con la ruta completa pegada en el nombre (ej.
+# "UserschrisAppDataLocalTemp...json") llego a commitearse una vez.
+Users*AppData*
+*.tmp

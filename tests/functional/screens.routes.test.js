@@ -121,7 +121,11 @@ describe('POST /projects/:projectId/screens/generate', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('DRAFT');
-    expect(res.body.screens).toEqual(VALID_SCREENS);
+    // El service ahora normaliza `layout` a null cuando la IA no lo manda
+    // (ver layoutRecovery.js): se guarda la clave explicita en vez de
+    // ausente, igual que hace el default del schema. Esas pantallas se
+    // renderizan con `deriveLayout`.
+    expect(res.body.screens).toEqual(VALID_SCREENS.map((s) => ({ ...s, layout: null })));
     expect(res.body.diagram).toContain('flowchart TD');
   });
 

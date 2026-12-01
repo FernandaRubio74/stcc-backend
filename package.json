@@ -50,6 +50,25 @@
   },
   "jest": {
     "testEnvironment": "node",
+    "collectCoverageFrom": [
+      "src/**/*.js",
+      "!src/server.js",
+      "!src/database/migrations/**",
+      "!src/database/seeds/**"
+    ],
+    "coverageReporters": [
+      "text",
+      "lcov",
+      "json-summary"
+    ],
+    "coverageThreshold": {
+      "global": {
+        "statements": 90,
+        "branches": 72,
+        "functions": 92,
+        "lines": 90
+      }
+    },
     "testTimeout": 20000,
     "transformIgnorePatterns": [
       "node_modules/(?!(lodash-es|@google/adk|@google/genai|@a2a-js)/)"
