@@ -145,7 +145,19 @@ module.exports = {
       // este archivo: lo levanta solo la libreria de auth de Google en
       // cuanto esta esa variable de entorno seteada.
       vertexProject: process.env.GOOGLE_CLOUD_PROJECT,
-      vertexLocation: process.env.GOOGLE_CLOUD_LOCATION || 'us-central1',
+      // "global" y NO una region. Medido contra el proyecto real: los
+      // modelos Gemini se sirven desde el endpoint global, y pedirlos a una
+      // region devuelve 404 aunque el listado de publisher models SI los
+      // muestre para esa region:
+      //
+      //   location=global       gemini-3.5-flash -> 200 OK en 3.1 s
+      //   location=us-central1  gemini-3.5-flash -> 404 NOT_FOUND
+      //
+      // El default anterior era 'us-central1', asi que activar Vertex sin
+      // tocar esta variable fallaba con "Publisher model was not found or
+      // your project does not have access to it" - un mensaje que apunta a
+      // permisos y manda a revisar el IAM, cuando el problema es la region.
+      vertexLocation: process.env.GOOGLE_CLOUD_LOCATION || 'global',
     },
   },
 };

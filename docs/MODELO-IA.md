@@ -9,7 +9,7 @@ contra la API, no de documentacion de terceros.
 | | |
 |---|---|
 | Modelo | `gemini-3.5-flash` |
-| Proveedor | Google AI Studio (API key) o Vertex AI, segun credenciales |
+| Proveedor | **Vertex AI** si hay `GOOGLE_CLOUD_PROJECT` (recomendado: usa el credito de GCP y es ~2x mas rapido); si no, AI Studio |
 | Razonamiento en artefactos | `medium` |
 | Razonamiento en chat | `minimal` |
 | Donde se define | `src/config/env.js` |
@@ -84,6 +84,86 @@ la siguiente. Sirven para elegir entre opciones que difieren en un orden de
 magnitud, no como garantia de latencia. Por eso se mantienen holgados el
 timeout por intento (`AI_TIMEOUT_MS`, 90 s) y el reintento
 (`AI_MAX_RETRIES`, 1).
+
+## Vertex AI vs AI Studio: cual conviene
+
+Son dos formas de llegar al MISMO modelo, con facturacion y velocidad
+distintas.
+
+| | AI Studio (API key) | Vertex AI (GCP) |
+|---|---|---|
+| Se factura a | Cuota gratuita: **20 requests por dia** | El credito del proyecto de GCP |
+| Credencial | `GEMINI_API_KEY` | Service account (ADC) |
+| Generacion del modelo de datos | 18.8 s | **9.2 s** |
+| Turno de wizard | 5.3 s | **2.7 s** |
+
+Vertex no solo usa el credito en vez de la cuota gratuita: con el mismo
+modelo y el mismo nivel de razonamiento resulto **aproximadamente el doble
+de rapido** (medido el 2026-12-01 contra el proyecto real).
+
+Los 20 requests por dia del plan gratuito se agotan en una tarde de
+pruebas, y el error que deja es claro pero tardio:
+
+```
+Quota exceeded for metric: generativelanguage.googleapis.com/
+generate_content_free_tier_requests, limit: 20
+Please retry in 16h59m
+```
+
+### Las dos trampas de configurar Vertex
+
+**1. `GOOGLE_CLOUD_PROJECT` es la variable que lo activa.** `selectModel`
+decide por presencia de credenciales, y la que mira primero es esa. Tener
+`GOOGLE_APPLICATION_CREDENTIALS` y `GOOGLE_CLOUD_LOCATION` puestas **no
+alcanza**: sin el project, el codigo sigue usando la API key de AI Studio y
+gastando cuota gratuita mientras el credito de GCP queda sin tocar. Es un
+fallo silencioso: no hay ningun error, simplemente no es el proveedor que
+se creia.
+
+**2. `GOOGLE_CLOUD_LOCATION` tiene que ser `global`, no una region.** Los
+modelos Gemini se sirven desde el endpoint global. Pedirlos a una region
+devuelve 404 **aunque el listado de publisher models los muestre para esa
+region**:
+
+```
+location=global       gemini-3.5-flash -> 200 OK en 3.1 s
+location=us-central1  gemini-3.5-flash -> 404 NOT_FOUND
+```
+
+Y el mensaje del 404 desorienta, porque habla de permisos:
+
+```
+Publisher model `projects/.../locations/us-central1/.../gemini-3.5-flash`
+was not found or your project does not have access to it.
+```
+
+Eso manda a revisar el IAM del service account, cuando el problema es la
+region. El default del codigo es `global` justamente por esto.
+
+### Configuracion de Vertex
+
+Local (`.env`):
+
+```bash
+GOOGLE_CLOUD_PROJECT=tu-proyecto
+GOOGLE_CLOUD_LOCATION=global
+GOOGLE_APPLICATION_CREDENTIALS=/ruta/al/service-account.json
+```
+
+En GCP hace falta: habilitar la API de Vertex AI, crear un service account
+con el rol **Vertex AI User**, y descargar su JSON.
+
+En Render el JSON no puede ir como variable de entorno porque ADC espera un
+**archivo**. Va como **Secret File**, que Render monta en `/etc/secrets/`:
+
+```bash
+GOOGLE_CLOUD_PROJECT=tu-proyecto
+GOOGLE_CLOUD_LOCATION=global
+GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/service-account.json
+```
+
+`GEMINI_API_KEY` puede quedarse: Vertex tiene precedencia, asi que sirve de
+respaldo si algun dia se saca el project.
 
 ## Como repetir la medicion
 

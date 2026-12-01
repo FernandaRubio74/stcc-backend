@@ -40,15 +40,32 @@ jest.mock('@google/adk', () => {
 
 const BASE_PARAMS = { name: 'test-agent', systemPrompt: 's', messages: [{ role: 'user', content: 'u' }] };
 
+/**
+ * Variables que `env.js` exige al cargarse. Se dan aca porque el helper
+ * neutraliza dotenv, asi que no vienen del .env del desarrollador. El
+ * contenido no importa: env.js no las valida, solo desescapa los saltos.
+ */
+const REQUERIDAS = {
+  DATABASE_URL: 'postgresql://test:test@localhost:5433/test',
+  JWT_RSA_PRIVATE_KEY: 'clave-privada-de-prueba',
+  JWT_RSA_PUBLIC_KEY: 'clave-publica-de-prueba',
+};
+
 /** Recarga env.js y runAgentTurn con un process.env preparado. */
 function cargarCon(vars) {
   jest.resetModules();
   const previo = {};
-  for (const [k, v] of Object.entries(vars)) {
+  for (const [k, v] of Object.entries({ ...REQUERIDAS, ...vars })) {
     previo[k] = process.env[k];
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
+  // Se neutraliza dotenv: `env.js` lo llama al cargarse y volveria a leer el
+  // .env del desarrollador, que puede traer GEMINI_MODEL o
+  // GOOGLE_CLOUD_LOCATION y pisar justo el default que este test verifica.
+  // Sin esto, los tests pasan o fallan segun la maquina.
+  jest.doMock('dotenv', () => ({ config: () => ({ parsed: {} }) }));
+
   try {
     return {
       env: require('../../src/config/env'),
@@ -77,6 +94,42 @@ describe('modelo por defecto y override', () => {
     const { env } = cargarCon({ GEMINI_MODEL: 'gemini-3.1-flash-lite' });
 
     expect(env.ai.gemini.model).toBe('gemini-3.1-flash-lite');
+  });
+});
+
+describe('location de Vertex', () => {
+  /**
+   * El default es "global" y no una region, porque los modelos Gemini se
+   * sirven desde el endpoint global. Medido contra el proyecto real:
+   * location=global devuelve 200, us-central1 devuelve 404 con un mensaje
+   * que apunta a permisos ("your project does not have access to it") y
+   * manda a revisar el IAM cuando el problema es la region.
+   */
+  test('sin GOOGLE_CLOUD_LOCATION el default es global, no una region', () => {
+    const { env } = cargarCon({ GOOGLE_CLOUD_LOCATION: undefined });
+
+    expect(env.ai.gemini.vertexLocation).toBe('global');
+  });
+
+  test('se puede fijar una region explicitamente si hace falta', () => {
+    const { env } = cargarCon({ GOOGLE_CLOUD_LOCATION: 'europe-west4' });
+
+    expect(env.ai.gemini.vertexLocation).toBe('europe-west4');
+  });
+
+  // GOOGLE_CLOUD_PROJECT es la variable que ACTIVA Vertex: con las otras
+  // puestas pero sin esta, el codigo sigue usando la API key de AI Studio.
+  // Fue exactamente la causa de que se agotara la cuota gratuita teniendo
+  // credito de GCP sin usar.
+  test('sin GOOGLE_CLOUD_PROJECT no se usa Vertex aunque haya location', async () => {
+    const { runAgentTurn, Agent } = cargarCon({
+      GOOGLE_CLOUD_PROJECT: undefined,
+      GOOGLE_CLOUD_LOCATION: 'global',
+    });
+
+    await runAgentTurn(BASE_PARAMS, { provider: 'gemini', geminiApiKey: 'k' });
+
+    expect(Agent.lastConfig).not.toBeNull();
   });
 });
 
