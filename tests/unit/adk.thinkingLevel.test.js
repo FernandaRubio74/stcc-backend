@@ -83,17 +83,91 @@ function cargarCon(vars) {
   }
 }
 
-describe('modelo por defecto y override', () => {
-  test('sin GEMINI_MODEL usa gemini-3.5-flash (no el -lite)', () => {
-    const { env } = cargarCon({ GEMINI_MODEL: undefined });
+describe('modelo por clase de tarea', () => {
+  /**
+   * Son DOS modelos porque ninguno gana en las dos clases de llamada
+   * (medido contra Vertex): gemini-3.8-flash modela mucho mejor un artefacto
+   * pero en el chat es 3x mas lento y rechaza el nivel `minimal` con
+   * "Thinking level is unsupported", o sea que usarlo ahi romperia cada
+   * mensaje del wizard.
+   */
+  test('los defaults son 3.8-flash para artefactos y 3.5-flash para chat', () => {
+    const { env } = cargarCon({
+      GEMINI_MODEL: undefined,
+      GEMINI_MODEL_TASK: undefined,
+      GEMINI_MODEL_CHAT: undefined,
+    });
 
-    expect(env.ai.gemini.model).toBe('gemini-3.5-flash');
+    expect(env.ai.gemini.modelTask).toBe('gemini-3.8-flash');
+    expect(env.ai.gemini.modelChat).toBe('gemini-3.5-flash');
   });
 
-  test('GEMINI_MODEL pisa el default sin tocar codigo', () => {
+  test('cada uno se puede fijar por separado', () => {
+    const { env } = cargarCon({
+      GEMINI_MODEL_TASK: 'gemini-3.7-flash',
+      GEMINI_MODEL_CHAT: 'gemini-3.1-flash-lite',
+    });
+
+    expect(env.ai.gemini.modelTask).toBe('gemini-3.7-flash');
+    expect(env.ai.gemini.modelChat).toBe('gemini-3.1-flash-lite');
+  });
+
+  // Compatibilidad: GEMINI_MODEL existia antes de que hubiera dos, y sigue
+  // sirviendo para fijar TODO a un modelo unico.
+  test('GEMINI_MODEL pisa los dos', () => {
     const { env } = cargarCon({ GEMINI_MODEL: 'gemini-3.1-flash-lite' });
 
-    expect(env.ai.gemini.model).toBe('gemini-3.1-flash-lite');
+    expect(env.ai.gemini.modelTask).toBe('gemini-3.1-flash-lite');
+    expect(env.ai.gemini.modelChat).toBe('gemini-3.1-flash-lite');
+  });
+
+  test('el especifico gana sobre GEMINI_MODEL', () => {
+    const { env } = cargarCon({ GEMINI_MODEL: 'gemini-3.5-flash', GEMINI_MODEL_TASK: 'gemini-3.7-flash' });
+
+    expect(env.ai.gemini.modelTask).toBe('gemini-3.7-flash');
+    // El chat cae en GEMINI_MODEL, que es el comportamiento esperado.
+    expect(env.ai.gemini.modelChat).toBe('gemini-3.5-flash');
+  });
+
+  // `model` es el alias historico: lo usa selectModel cuando no se pide uno
+  // explicito, y apunta al de artefactos.
+  test('el alias model apunta al de artefactos', () => {
+    const { env } = cargarCon({ GEMINI_MODEL_TASK: 'gemini-3.7-flash' });
+
+    expect(env.ai.gemini.model).toBe('gemini-3.7-flash');
+  });
+});
+
+describe('el modelo pedido llega al agente', () => {
+  test('runAgentTurn usa el model explicito por sobre el de la config', async () => {
+    const { runAgentTurn, Agent } = cargarCon({ GEMINI_MODEL_TASK: 'gemini-de-la-config' });
+
+    await runAgentTurn(
+      { ...BASE_PARAMS, model: 'gemini-explicito' },
+      { provider: 'gemini', geminiApiKey: 'k' }
+    );
+
+    expect(Agent.lastConfig.model.model).toBe('gemini-explicito');
+  });
+
+  test('sin model explicito usa el de artefactos', async () => {
+    const { runAgentTurn, Agent } = cargarCon({ GEMINI_MODEL_TASK: 'gemini-de-la-config' });
+
+    await runAgentTurn(BASE_PARAMS, { provider: 'gemini', geminiApiKey: 'k' });
+
+    expect(Agent.lastConfig.model.model).toBe('gemini-de-la-config');
+  });
+
+  // deps.geminiModel es la inyeccion que usan los benchmarks y los tests.
+  test('deps.geminiModel gana sobre todo', async () => {
+    const { runAgentTurn, Agent } = cargarCon({ GEMINI_MODEL_TASK: 'gemini-de-la-config' });
+
+    await runAgentTurn(
+      { ...BASE_PARAMS, model: 'gemini-explicito' },
+      { provider: 'gemini', geminiApiKey: 'k', geminiModel: 'gemini-inyectado' }
+    );
+
+    expect(Agent.lastConfig.model.model).toBe('gemini-inyectado');
   });
 });
 

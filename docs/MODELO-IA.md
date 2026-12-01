@@ -8,12 +8,13 @@ contra la API, no de documentacion de terceros.
 
 | | |
 |---|---|
-| Modelo | `gemini-3.5-flash` |
+| Modelo (artefactos) | `gemini-3.8-flash` |
+| Modelo (chat) | `gemini-3.5-flash` |
 | Proveedor | **Vertex AI** si hay `GOOGLE_CLOUD_PROJECT` (recomendado: usa el credito de GCP y es ~2x mas rapido); si no, AI Studio |
 | Razonamiento en artefactos | `medium` |
 | Razonamiento en chat | `minimal` |
 | Donde se define | `src/config/env.js` |
-| Como se cambia | `GEMINI_MODEL`, `GEMINI_THINKING_LEVEL_TASK`, `GEMINI_THINKING_LEVEL_CHAT` |
+| Como se cambia | `GEMINI_MODEL_TASK`, `GEMINI_MODEL_CHAT`, `GEMINI_THINKING_LEVEL_TASK`, `GEMINI_THINKING_LEVEL_CHAT` |
 
 El default anterior era `gemini-3.5-flash-lite`, el modelo chico de la
 familia. Se cambio al `flash` completo buscando mejor razonamiento y mejor
@@ -84,6 +85,79 @@ la siguiente. Sirven para elegir entre opciones que difieren en un orden de
 magnitud, no como garantia de latencia. Por eso se mantienen holgados el
 timeout por intento (`AI_TIMEOUT_MS`, 90 s) y el reintento
 (`AI_MAX_RETRIES`, 1).
+
+## Por que son DOS modelos (medicion del 2026-12-01)
+
+Al pasar a Vertex el criterio cambio: con credito de GCP el costo por token
+deja de ser el factor limitante, asi que se re-midio buscando calidad.
+
+Metodo: el prompt real de generacion del modelo de datos (dominio courier,
+4 tipos de usuario) y un turno real del wizard, **dos muestras de cada
+caso**, validando con el schema de zod de la etapa. La calidad se mide por
+cuan bien queda modelado el dominio - entidades, atributos y claves
+foraneas - no por "se siente mejor".
+
+### Generar un artefacto
+
+| Modelo | Latencia | Entidades | Atributos | Claves foraneas |
+|---|---|---|---|---|
+| **gemini-3.8-flash** | 16-29 s | **4-5** | **29-34** | **3** |
+| gemini-3.5-flash | 9-11 s | 3 | 21-23 | 1 |
+| gemini-3.1-pro-preview | 20 s | 3 | 19 | 1 |
+
+`gemini-3.8-flash` gana con claridad y de forma consistente en las dos
+muestras. La diferencia no es cosmetica: `gemini-3.5-flash` devolvia 3
+entidades con **una sola clave foranea** para un dominio de courier, que
+esta sub-modelado - un envio necesita referencias al comercio, al
+repartidor y al cliente. El de 3.8 separa `User`, `CommerceProfile`,
+`DriverProfile`, `Shipment` y `Rating`.
+
+**`pro` no implica mejor.** `gemini-3.1-pro-preview` fue el MAS LENTO (20 s)
+y a la vez el mas pobre (3 entidades, 19 atributos). Para generacion
+estructurada contra un schema estricto, la familia flash rinde mejor.
+
+### Turno de wizard
+
+| Modelo | Nivel | Latencia |
+|---|---|---|
+| **gemini-3.5-flash** | `minimal` | **2.4 s** |
+| gemini-3.8-flash | `medium` (su mejor caso) | 7.2 s |
+| gemini-3.8-flash | `minimal` | **no soportado** |
+
+Aca gana el otro, y no por poco. Peor: `gemini-3.8-flash` **rechaza** el
+nivel `minimal` con `Thinking level is unsupported:
+THINKING_LEVEL_MINIMAL`. Si se usara como modelo unico, **cada mensaje del
+wizard fallaria**. Es justo el tipo de cosa que una comparacion de un solo
+camino no detecta.
+
+### Conclusion
+
+Ninguno gana en las dos clases, asi que hay un modelo por clase:
+
+| Clase | Modelo | Nivel |
+|---|---|---|
+| Artefactos (modelo de datos, API, pantallas, arquitectura, pruebas) | `gemini-3.8-flash` | `medium` |
+| Chat (wizard y sugerencias) | `gemini-3.5-flash` | `minimal` |
+
+Los 16-29 s del artefacto son aceptables porque es una accion puntual con
+indicador de progreso; los 2.4 s del chat importan porque hay alguien
+mirando la pantalla.
+
+**Ojo al fijar `GEMINI_MODEL`** (que pisa los dos): si el modelo elegido no
+soporta el nivel del chat, hay que ajustar tambien
+`GEMINI_THINKING_LEVEL_CHAT`. Un modelo y un nivel incompatibles fallan en
+**cada** llamada.
+
+### Descartados
+
+| Modelo | Motivo |
+|---|---|
+| `gemini-4-neon`, `-argon`, `-carbon`, `-hydrogen` | 429 `Resource exhausted` (capacidad, no cuota) |
+| `gemini-3.6-flash`, `gemini-3-pro-preview` | No disponibles en este proyecto de Vertex |
+| `gemini-3.7-flash` | 14 s y solo 3 entidades: ni lo mas rapido ni lo mejor |
+
+La familia `gemini-4` conviene volver a probarla cuando haya capacidad: es
+la unica que no se pudo evaluar.
 
 ## Vertex AI vs AI Studio: cual conviene
 

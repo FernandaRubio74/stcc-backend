@@ -75,33 +75,43 @@ module.exports = {
     // credenciales esten presentes (Vertex > API key de Gemini > Azure), sin
     // bandera separada.
     gemini: {
-      // Modelo elegido: gemini-3.5-flash (NO el -lite). Medido en vivo el
-      // 2026-11-30 contra la API real, con el prompt de generacion del
-      // modelo de datos de este repo (dominio courier, 4 tipos de usuario)
-      // y validando la salida con el schema de zod de la etapa:
+      // DOS modelos, uno por clase de llamada. Medido en vivo contra Vertex
+      // AI el 2026-12-01 con el prompt real de generacion del modelo de
+      // datos (dominio courier) y con un turno real del wizard, dos
+      // muestras de cada uno:
       //
-      //   gemini-3.5-flash-lite     3.0 s   JSON valido
-      //   gemini-3.5-flash         32.0 s   JSON valido   <- elegido
-      //   gemini-3.6-flash        113.0 s   JSON valido, agoto un intento
-      //   gemini-3.8-flash          FALLO   503 "high demand", los 2 intentos
+      //   GENERAR UN ARTEFACTO (schema estricto, se paga razonamiento)
+      //     gemini-3.8-flash   16-29 s   4-5 entidades, 3 FKs, 29-34 attrs
+      //     gemini-3.5-flash    9-11 s   3 entidades,   1 FK,  21-23 attrs
       //
-      // Por que este y no los otros:
-      // - El -lite es rapidisimo pero es el modelo chico; se cambia porque
-      //   el objetivo es mejor razonamiento y seguimiento de JSON estricto.
-      // - gemini-3.6-flash entra dentro del timeout por intento (90 s) pero
-      //   queda muy por encima del objetivo de 30-40 s por generacion.
-      // - gemini-3.8-flash fue el default hace dos iteraciones y ya habia
-      //   dado problemas de cuota (429 "Quota exceeded... retry in 5h40m");
-      //   hoy ademas devuelve 503 por demanda alta en los dos intentos.
-      // - La familia gemini-4-* existe en la API (argon/carbon/hydrogen/
-      //   neon) pero no son "flash" ni tienen equivalencia documentada de
-      //   latencia, asi que quedan fuera del criterio pedido.
+      //   TURNO DE WIZARD (hay alguien esperando en pantalla)
+      //     gemini-3.5-flash   2.4 s con nivel minimal
+      //     gemini-3.8-flash   7.2 s en su mejor caso, y NO soporta minimal
       //
-      // Se puede cambiar sin tocar codigo con GEMINI_MODEL. La lista real de
-      // modelos disponibles para una API key se obtiene con:
-      //   GET https://generativelanguage.googleapis.com/v1beta/models
+      // Ninguno gana en las dos. gemini-3.8-flash modela mucho mejor - el de
+      // 3.5 devolvia 3 entidades con UNA sola clave foranea para un dominio
+      // de courier, que esta sub-modelado: un envio necesita referencias al
+      // comercio, al repartidor y al cliente. Pero para el chat es 3x mas
+      // lento y encima rechaza el nivel `minimal` con "Thinking level is
+      // unsupported", o sea que usarlo ahi romperia cada mensaje del wizard.
+      //
+      // Descartados, tambien medidos: gemini-3.1-pro-preview fue el MAS
+      // LENTO (20 s) y a la vez el mas pobre (3 entidades, 19 atributos) -
+      // "pro" no implica mejor para generacion estructurada. gemini-4-neon,
+      // gemini-4-argon, gemini-4-carbon y gemini-4-hydrogen devuelven 429
+      // "Resource exhausted" (capacidad, no cuota). gemini-3.6-flash y
+      // gemini-3-pro-preview no estan disponibles en este proyecto.
+      //
+      // GEMINI_MODEL sigue funcionando y pisa LOS DOS, para poder fijar todo
+      // a un modelo unico. Ojo si se usa: si ese modelo no soporta el nivel
+      // del chat, hay que ajustar tambien GEMINI_THINKING_LEVEL_CHAT.
+      //
+      // La lista real de modelos de un proyecto de Vertex se obtiene con:
+      //   GET https://aiplatform.googleapis.com/v1/projects/<id>/locations/global/publishers/google/models
       // Ver docs/MODELO-IA.md para el detalle y como repetir la medicion.
-      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
+      modelTask: process.env.GEMINI_MODEL_TASK || process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+      modelChat: process.env.GEMINI_MODEL_CHAT || process.env.GEMINI_MODEL || 'gemini-3.5-flash',
+
       // Control de razonamiento. Ojo: en gemini-3.5-flash el knob real es
       // thinkingLevel (minimal | low | medium | high), NO thinkingBudget en
       // tokens. Verificado en vivo contra la API: `thinkingLevel` cambia el
@@ -135,6 +145,11 @@ module.exports = {
       // para elegir entre opciones con diferencias de un orden de magnitud,
       // no como garantia de latencia. Por eso tambien se mantiene el timeout
       // por intento holgado (AI_TIMEOUT_MS, 90 s) y el reintento.
+      // Compatibilidad: `model` sigue existiendo y apunta al de artefactos,
+      // que es el default cuando runAgentTurn no recibe uno explicito.
+      get model() {
+        return this.modelTask;
+      },
       thinkingLevelTask: thinkingLevel('GEMINI_THINKING_LEVEL_TASK', 'medium'),
       thinkingLevelChat: thinkingLevel('GEMINI_THINKING_LEVEL_CHAT', 'minimal'),
       // Via Google AI Studio (API key simple).
