@@ -5,6 +5,7 @@ const authRoutes = require('./modules/auth/auth.routes');
 const ssoRoutes = require('./modules/auth/sso.routes');
 const projectsRoutes = require('./modules/projects/projects.routes');
 const membersRoutes = require('./modules/projects/members.routes');
+const { projectInvitationsRouter, myInvitationsRouter } = require('./modules/projects/invitations.routes');
 const definitionRoutes = require('./modules/definition/definition.routes');
 const dataModelRoutes = require('./modules/data-model/data-model.routes');
 const apiSpecRoutes = require('./modules/api-spec/api-spec.routes');
@@ -16,10 +17,12 @@ const reviewRoutes = require('./modules/review/review.routes');
 const documentsRoutes = require('./modules/documents/documents.routes');
 const healthRoutes = require('./modules/health/health.routes');
 const { requestLogger } = require('./common/middlewares/request-logger.middleware');
+const { securityHeaders } = require('./common/middlewares/security-headers.middleware');
 const { logger } = require('./common/utils/logger');
 
 const app = express();
 
+app.use(securityHeaders);
 app.use(cors({ origin: env.frontendUrl }));
 app.use(express.json());
 
@@ -32,6 +35,11 @@ app.use('/auth', authRoutes);
 app.use('/auth', ssoRoutes);
 app.use('/projects', projectsRoutes);
 app.use('/projects', membersRoutes);
+app.use('/projects', projectInvitationsRouter);
+// Las del invitado van en su propio prefijo: quien responde una invitacion
+// todavia NO es miembro del proyecto, asi que no puede pasar por los guards
+// de /projects/:projectId.
+app.use('/invitations', myInvitationsRouter);
 app.use('/projects', definitionRoutes);
 app.use('/projects', dataModelRoutes);
 app.use('/projects', apiSpecRoutes);

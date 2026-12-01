@@ -21,11 +21,27 @@ const { evaluateRules, artifactPresence, STATUS, RULE_STAGES, STAGE_LABELS } = r
 const { InconsistentProjectError } = require('./consistency.errors');
 
 async function loadContext(projectId, prismaClient) {
-  const [definition, dataModel, apiSpec, screenMap, dataModelDraft, apiSpecDraft, screenMapDraft] = await Promise.all([
+  const [
+    definition,
+    dataModel,
+    apiSpec,
+    screenMap,
+    architecture,
+    testPlan,
+    dataModelDraft,
+    apiSpecDraft,
+    screenMapDraft,
+  ] = await Promise.all([
     prismaClient.projectDefinition.findUnique({ where: { projectId } }),
     prismaClient.dataModelVersion.findFirst({ where: { projectId, status: 'APPROVED' }, orderBy: { versionNumber: 'desc' } }),
     prismaClient.apiSpecVersion.findFirst({ where: { projectId, status: 'APPROVED' }, orderBy: { versionNumber: 'desc' } }),
     prismaClient.screenMapVersion.findFirst({ where: { projectId, status: 'APPROVED' }, orderBy: { versionNumber: 'desc' } }),
+    // Arquitectura y plan de pruebas: se cargan para el chequeo de etapas
+    // desactualizadas. La arquitectura no tiene `approvedAt` sino
+    // `selectedAt`, que cumple el mismo rol (es el momento en que quedo
+    // fijada).
+    prismaClient.projectArchitecture.findFirst({ where: { projectId }, orderBy: { createdAt: 'desc' } }),
+    prismaClient.testPlanVersion.findFirst({ where: { projectId, status: 'APPROVED' }, orderBy: { versionNumber: 'desc' } }),
     prismaClient.dataModelVersion.findFirst({ where: { projectId, status: 'DRAFT' }, orderBy: { versionNumber: 'desc' } }),
     prismaClient.apiSpecVersion.findFirst({ where: { projectId, status: 'DRAFT' }, orderBy: { versionNumber: 'desc' } }),
     prismaClient.screenMapVersion.findFirst({ where: { projectId, status: 'DRAFT' }, orderBy: { versionNumber: 'desc' } }),
@@ -36,6 +52,8 @@ async function loadContext(projectId, prismaClient) {
     dataModel,
     apiSpec,
     screenMap,
+    architecture,
+    testPlan,
     drafts: {
       [RULE_STAGES.DATA_MODEL]: Boolean(dataModelDraft),
       [RULE_STAGES.API_SPEC]: Boolean(apiSpecDraft),
@@ -52,11 +70,28 @@ async function loadContext(projectId, prismaClient) {
  * posteriores ya existentes. Se calcula con los `approvedAt` que ya
  * existen, sin campos nuevos ni migracion.
  */
-function findStaleStages({ dataModel, apiSpec, screenMap }) {
+function findStaleStages({ dataModel, apiSpec, screenMap, architecture, testPlan }) {
+  // Orden de dependencia del flujo. Arquitectura y plan de pruebas se
+  // agregaron en la revision transversal: los dos se derivan de las etapas
+  // anteriores (la arquitectura del modelo y la API, el plan de pruebas de
+  // las pantallas y la API), asi que si una previa se re-aprueba despues,
+  // tambien pueden quedar desactualizados. Antes la cadena terminaba en
+  // pantallas y esas dos etapas nunca avisaban nada.
+  //
+  // La DEFINICION queda fuera, y no por olvido: ProjectDefinition no tiene
+  // ninguna fecha de aprobacion ni de seleccion. Lo unico disponible seria
+  // `updatedAt`, que cambia con cada mensaje del wizard - usarlo haria que
+  // todas las etapas posteriores aparecieran "desactualizadas" despues de
+  // cualquier charla, incluso una que no cambio nada. Marcarla requeriria
+  // agregarle un momento de aprobacion explicito, que es un cambio de
+  // modelo y de flujo, no de este chequeo.
   const chain = [
     { stage: RULE_STAGES.DATA_MODEL, version: dataModel },
     { stage: RULE_STAGES.API_SPEC, version: apiSpec },
     { stage: RULE_STAGES.SCREENS, version: screenMap },
+    // selectedAt hace de approvedAt: es cuando la arquitectura quedo fijada.
+    { stage: RULE_STAGES.ARCHITECTURE, version: architecture && { approvedAt: architecture.selectedAt } },
+    { stage: RULE_STAGES.TESTING, version: testPlan },
   ];
 
   const stale = [];

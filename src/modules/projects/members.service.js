@@ -6,6 +6,7 @@
  * owner" (ver `assertNotLastOwner`) no se pueda saltear desde otro camino.
  */
 const prisma = require('../../database/client');
+const invitationsService = require('./invitations.service');
 
 class MemberNotFoundError extends Error {}
 class UserNotFoundError extends Error {}
@@ -27,23 +28,24 @@ async function listMembers(projectId) {
   });
 }
 
-async function inviteMember({ projectId, email, role, invitedById }) {
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) {
-    throw new UserNotFoundError('No existe un usuario registrado con ese email');
-  }
-
-  const existing = await prisma.projectMember.findUnique({
-    where: { userId_projectId: { userId: user.id, projectId } },
-  });
-  if (existing) {
-    throw new MemberAlreadyExistsError('El usuario ya es miembro del proyecto');
-  }
-
-  return prisma.projectMember.create({
-    data: { projectId, userId: user.id, role, createdById: invitedById },
-    select: MEMBER_SELECT,
-  });
+/**
+ * Compatibilidad: POST /:projectId/members ya NO crea la membresia.
+ *
+ * Antes daba de alta el ProjectMember directo, asi que el invitado quedaba
+ * dentro del proyecto sin haber aceptado nada. Ahora delega en
+ * sendInvitation y la membresia se crea recien cuando esa persona acepta
+ * (US-045).
+ *
+ * Se mantiene la ruta porque habia clientes usandola, pero cambia lo que
+ * devuelve: una invitacion, no un miembro. Es un cambio de contrato
+ * deliberado - el comportamiento anterior era el bug.
+ *
+ * Tambien desaparece el 404 "no existe un usuario con ese email": ahora se
+ * puede invitar a alguien sin cuenta, y responder distinto segun si el email
+ * existe convertia el endpoint en un oraculo para enumerar usuarios.
+ */
+async function inviteMember({ projectId, email, role, invitedById }, deps = {}) {
+  return invitationsService.sendInvitation({ projectId, email, role, invitedById }, deps);
 }
 
 async function findMemberOrThrow(projectId, memberId) {

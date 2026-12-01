@@ -1,4 +1,5 @@
 const { Router } = require('express');
+const { aiRateLimit } = require('../ai/aiRateLimit');
 const { validate } = require('../../common/middlewares/validate');
 const { requireAuth } = require('../../common/middlewares/auth.middleware');
 const {
@@ -29,6 +30,7 @@ router.post(
   '/:projectId/definition/messages',
   requireProjectMembership,
   requireRole(['owner', 'editor']),
+  aiRateLimit,
   validate(postDefinitionMessageSchema),
   postMessageController
 );

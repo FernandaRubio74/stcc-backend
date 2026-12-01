@@ -158,7 +158,11 @@ describe('generateScreenMap', () => {
 
     expect(draft.status).toBe('DRAFT');
     expect(draft.versionNumber).toBe(1);
-    expect(draft.screens).toEqual(VALID_SCREENS);
+    // El service ahora normaliza `layout` a null cuando la IA no lo manda
+    // (ver layoutRecovery.js): se guarda la clave explicita en vez de
+    // ausente, igual que hace el default del schema. Esas pantallas se
+    // renderizan con `deriveLayout`.
+    expect(draft.screens).toEqual(VALID_SCREENS.map((s) => ({ ...s, layout: null })));
     expect(draft.diagram).toContain('flowchart TD');
     expect(draft.createdById).toBe(owner.id);
   });
@@ -171,7 +175,7 @@ describe('generateScreenMap', () => {
     const draft = await screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(otraVuelta) });
 
     expect(draft.versionNumber).toBe(1);
-    expect(draft.screens).toEqual(otraVuelta);
+    expect(draft.screens).toEqual(otraVuelta.map((s) => ({ ...s, layout: null })));
     const count = await prisma.screenMapVersion.count({ where: { projectId: project.id } });
     expect(count).toBe(1);
   });

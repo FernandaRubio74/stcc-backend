@@ -18,6 +18,7 @@ function tokenDe(userId, email = 'x@ideator.com') {
 }
 
 async function cleanDatabase() {
+  await prisma.projectInvitation.deleteMany({});
   await prisma.projectMember.deleteMany({});
   await prisma.project.deleteMany({});
   await prisma.user.deleteMany({});
@@ -73,7 +74,11 @@ describe('GET /projects/:projectId/members', () => {
 });
 
 describe('POST /projects/:projectId/members', () => {
-  test('el owner invita a un usuario existente', async () => {
+  // Cambio de contrato de US-045: este endpoint ya NO da de alta la
+  // membresia, envia una invitacion. El comportamiento anterior era el bug -
+  // el invitado quedaba dentro del proyecto sin aceptar nada. El flujo
+  // completo se prueba en invitations.routes.test.js.
+  test('el owner invita a un usuario existente y queda una invitacion pendiente', async () => {
     const owner = await crearUsuario('invite-owner@ideator.com');
     const invitado = await crearUsuario('invite-target@ideator.com');
     const token = tokenDe(owner.id);
@@ -85,10 +90,19 @@ describe('POST /projects/:projectId/members', () => {
       .send({ email: invitado.email, role: 'editor' });
 
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ role: 'editor', user: { email: invitado.email } });
+    expect(res.body).toMatchObject({ email: invitado.email, role: 'editor', status: 'PENDING' });
+
+    // Todavia no es miembro: el listado sigue teniendo solo al owner.
+    const miembros = await request(app)
+      .get(`/projects/${project.id}/members`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(miembros.body).toHaveLength(1);
   });
 
-  test('responde 404 si el email no corresponde a ningun usuario registrado', async () => {
+  // Ya no hay 404 por email sin cuenta: se puede invitar a alguien que
+  // todavia no se registro, y responder distinto segun si el email existe
+  // convertiria el endpoint en un oraculo para enumerar usuarios.
+  test('acepta un email sin cuenta registrada', async () => {
     const owner = await crearUsuario('invite-owner2@ideator.com');
     const token = tokenDe(owner.id);
     const project = await crearProyecto(token);
@@ -98,7 +112,8 @@ describe('POST /projects/:projectId/members', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ email: 'no-existe@ideator.com', role: 'viewer' });
 
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('PENDING');
   });
 
   test('responde 409 si el usuario ya es miembro', async () => {

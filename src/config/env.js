@@ -8,6 +8,29 @@ function required(name) {
   return value;
 }
 
+const THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'];
+
+/**
+ * Lee un nivel de razonamiento de Gemini y falla al arrancar si es invalido.
+ *
+ * Se valida aca, al cargar la config, y no en tiempo de uso: la API rechaza
+ * un valor desconocido con un 400, y ese 400 llegaria al usuario como "el
+ * asistente de IA no esta disponible" en la primera generacion, sin pista de
+ * que el problema es un typo en una variable de entorno.
+ */
+function thinkingLevel(name, porDefecto) {
+  const value = process.env[name];
+  if (!value) return porDefecto;
+
+  const normalized = value.trim().toLowerCase();
+  if (!THINKING_LEVELS.includes(normalized)) {
+    throw new Error(
+      `${name} tiene un valor invalido: "${value}". Valores aceptados: ${THINKING_LEVELS.join(', ')}.`
+    );
+  }
+  return normalized;
+}
+
 module.exports = {
   port: process.env.PORT || 3000,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -52,14 +75,68 @@ module.exports = {
     // credenciales esten presentes (Vertex > API key de Gemini > Azure), sin
     // bandera separada.
     gemini: {
-      // gemini-3.8-flash (el default anterior) tiene una cuota gratuita de
-      // Google AI Studio de solo 20 requests/dia - se agoto en pruebas
-      // manuales reales con un 429 "Quota exceeded... Please retry in
-      // 5h40m". gemini-3.5-flash-lite SI acepta varias llamadas seguidas
-      // sin problema (verificado en vivo, 4 llamadas consecutivas OK) y es
-      // el sucesor recomendado por la propia API para el modelo anterior
-      // equivalente (gemini-2.5-flash-lite).
-      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+      // Modelo elegido: gemini-3.5-flash (NO el -lite). Medido en vivo el
+      // 2026-11-30 contra la API real, con el prompt de generacion del
+      // modelo de datos de este repo (dominio courier, 4 tipos de usuario)
+      // y validando la salida con el schema de zod de la etapa:
+      //
+      //   gemini-3.5-flash-lite     3.0 s   JSON valido
+      //   gemini-3.5-flash         32.0 s   JSON valido   <- elegido
+      //   gemini-3.6-flash        113.0 s   JSON valido, agoto un intento
+      //   gemini-3.8-flash          FALLO   503 "high demand", los 2 intentos
+      //
+      // Por que este y no los otros:
+      // - El -lite es rapidisimo pero es el modelo chico; se cambia porque
+      //   el objetivo es mejor razonamiento y seguimiento de JSON estricto.
+      // - gemini-3.6-flash entra dentro del timeout por intento (90 s) pero
+      //   queda muy por encima del objetivo de 30-40 s por generacion.
+      // - gemini-3.8-flash fue el default hace dos iteraciones y ya habia
+      //   dado problemas de cuota (429 "Quota exceeded... retry in 5h40m");
+      //   hoy ademas devuelve 503 por demanda alta en los dos intentos.
+      // - La familia gemini-4-* existe en la API (argon/carbon/hydrogen/
+      //   neon) pero no son "flash" ni tienen equivalencia documentada de
+      //   latencia, asi que quedan fuera del criterio pedido.
+      //
+      // Se puede cambiar sin tocar codigo con GEMINI_MODEL. La lista real de
+      // modelos disponibles para una API key se obtiene con:
+      //   GET https://generativelanguage.googleapis.com/v1beta/models
+      // Ver docs/MODELO-IA.md para el detalle y como repetir la medicion.
+      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
+      // Control de razonamiento. Ojo: en gemini-3.5-flash el knob real es
+      // thinkingLevel (minimal | low | medium | high), NO thinkingBudget en
+      // tokens. Verificado en vivo contra la API: `thinkingLevel` cambia el
+      // trabajo que hace el modelo (low -> 330 thought tokens, high ->
+      // 1030), mientras que `thinkingBudget: 512` se acepta pero se ignora
+      // (la respuesta no trae thoughtsTokenCount). Un valor fuera de esos
+      // cuatro lo rechaza la API con 400, asi que se validan aca y no en
+      // tiempo de uso.
+      //
+      // Se usan dos niveles distintos a proposito, porque las dos clases de
+      // llamada tienen necesidades opuestas. Medido en vivo el 2026-11-30
+      // con gemini-3.5-flash:
+      //
+      //   generacion del modelo de datos, nivel medium ->  18.8 s, schema OK
+      //   generacion del modelo de datos, sin nivel     ->  32.0 s, schema OK
+      //   turno de wizard, nivel minimal                ->   5.3 s, 607 chars
+      //   turno de wizard, nivel low                    -> 31.5 s y 73.6 s (!)
+      //
+      // - TASK (modelo de datos, API, pantallas, arquitectura, pruebas):
+      //   genera un artefacto completo que tiene que cumplir un schema
+      //   estricto. Vale pagar razonamiento, y encima `medium` resulto mas
+      //   rapido que dejar el default del modelo. Default `medium`.
+      // - CHAT (wizard conversacional y sugerencias): hay una persona
+      //   esperando en pantalla. `minimal` responde en ~5 s y con respuestas
+      //   mas largas que el modelo -lite, asi que es el mejor canje.
+      //   Default `minimal`.
+      //
+      // Advertencia sobre estos numeros: son mediciones de una sola muestra
+      // por caso y la varianza del proveedor es alta - el mismo nivel `low`
+      // en chat dio 31.5 s en una corrida y 73.6 s en la siguiente. Sirven
+      // para elegir entre opciones con diferencias de un orden de magnitud,
+      // no como garantia de latencia. Por eso tambien se mantiene el timeout
+      // por intento holgado (AI_TIMEOUT_MS, 90 s) y el reintento.
+      thinkingLevelTask: thinkingLevel('GEMINI_THINKING_LEVEL_TASK', 'medium'),
+      thinkingLevelChat: thinkingLevel('GEMINI_THINKING_LEVEL_CHAT', 'minimal'),
       // Via Google AI Studio (API key simple).
       apiKey: process.env.GEMINI_API_KEY,
       // Via Vertex AI (GCP): la autenticacion NO es esta API key, es
@@ -68,7 +145,21 @@ module.exports = {
       // este archivo: lo levanta solo la libreria de auth de Google en
       // cuanto esta esa variable de entorno seteada.
       vertexProject: process.env.GOOGLE_CLOUD_PROJECT,
-      vertexLocation: process.env.GOOGLE_CLOUD_LOCATION || 'us-central1',
+      // "global" y NO una region. Medido contra el proyecto real: los
+      // modelos Gemini se sirven desde el endpoint global, y pedirlos a una
+      // region devuelve 404 aunque el listado de publisher models SI los
+      // muestre para esa region:
+      //
+      //   location=global       gemini-3.5-flash -> 200 OK en 3.1 s
+      //   location=us-central1  gemini-3.5-flash -> 404 NOT_FOUND
+      //
+      // El default anterior era 'us-central1', asi que activar Vertex sin
+      // tocar esta variable fallaba con "Publisher model was not found or
+      // your project does not have access to it" - un mensaje que apunta a
+      // permisos y manda a revisar el IAM, cuando el problema es la region.
+      vertexLocation: process.env.GOOGLE_CLOUD_LOCATION || 'global',
     },
   },
 };
+
+module.exports.THINKING_LEVELS = THINKING_LEVELS;

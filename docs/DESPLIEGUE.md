@@ -59,10 +59,47 @@ Estas claves son secretas: no van al repo ni se comparten.
 
 ## Paso 3 — Credencial de IA
 
-La opción más rápida es una API key de Google AI Studio:
+**Si tenés crédito de GCP, usá Vertex AI.** No es solo por el crédito: con el
+mismo modelo resultó aproximadamente el doble de rápido que la API gratuita
+(9.2 s contra 18.8 s generando el modelo de datos). Y la cuota gratuita de AI
+Studio son **20 requests por día**, que se agotan en una tarde de pruebas.
+
+### Opción A (recomendada): Vertex AI
+
+1. En Google Cloud Console, habilitar la **API de Vertex AI**.
+2. Crear un **service account** con el rol **Vertex AI User** y descargar su
+   JSON.
+3. En Render, subir ese JSON como **Secret File** (Settings → Secret Files).
+   Render lo monta en `/etc/secrets/<nombre>`. No puede ir como variable de
+   entorno: las credenciales por defecto de Google esperan un **archivo**.
+4. Variables:
+
+   | Variable | Valor |
+   |---|---|
+   | `GOOGLE_CLOUD_PROJECT` | el id del proyecto de GCP |
+   | `GOOGLE_CLOUD_LOCATION` | `global` |
+   | `GOOGLE_APPLICATION_CREDENTIALS` | `/etc/secrets/<nombre-del-json>` |
+
+Dos cosas que cuesta descubrir solo, y por eso están acá:
+
+- **`GOOGLE_CLOUD_PROJECT` es la variable que activa Vertex.** Con las otras
+  dos puestas pero sin esa, el código sigue usando la API key de AI Studio y
+  gastando cuota gratuita mientras el crédito de GCP queda intacto. No da
+  ningún error: simplemente no es el proveedor que creías.
+- **`GOOGLE_CLOUD_LOCATION` tiene que ser `global`**, no una región. Los
+  modelos Gemini se sirven desde el endpoint global; pedirlos a
+  `us-central1` devuelve un 404 cuyo mensaje habla de permisos y manda a
+  revisar el IAM, cuando el problema es la región.
+
+### Opción B: API key de Google AI Studio
+
+Más rápida de configurar, pero con 20 requests por día.
 
 1. Entrar a https://aistudio.google.com/apikey y crear una key.
 2. Guardarla como `GEMINI_API_KEY`.
+
+Se pueden tener las dos: Vertex tiene precedencia, así que la API key queda
+como respaldo.
 
 El código elige proveedor solo por las credenciales presentes
 (`selectModel()` en `ai/adk/runAgentTurn.js`): si existe
@@ -209,7 +246,9 @@ cada request con su `requestId`, método, ruta, status y duración.
 | `Falta la variable de entorno requerida: X` al arrancar | Falta una variable obligatoria | `env.js` valida al inicio; agregarla en Render |
 | Prisma no conecta a Neon | Falta `?sslmode=require` | Corregir `DATABASE_URL` |
 | La IA responde "no está disponible" | Falta o es inválida `GEMINI_API_KEY` | Paso 3 |
-| La IA devuelve 429 | Cuota gratuita agotada | Esperar, cambiar de modelo o pasar a Vertex AI |
+| La IA devuelve 429 por cuota | Estás en la cuota gratuita de AI Studio (20/día) | Pasar a Vertex AI (paso 3, opción A) |
+| Vertex da `Publisher model was not found` | `GOOGLE_CLOUD_LOCATION` es una región | Ponerla en `global` |
+| Pusiste las variables de Vertex y sigue gastando cuota gratuita | Falta `GOOGLE_CLOUD_PROJECT`, que es la que activa Vertex | Definirla |
 | La primera llamada tarda 30 s | El plan gratuito durmió el servicio | Esperar o pasar a plan pago |
 | El login con Google falla y vuelve a `/login?ssoError=...` | La URI de redirección no coincide | Paso 7 |
 | El login con Google devuelve `500 Error interno del servidor` | Casi siempre las claves RSA quedaron mal copiadas | `node scripts/check-keys.js` (ver abajo) |

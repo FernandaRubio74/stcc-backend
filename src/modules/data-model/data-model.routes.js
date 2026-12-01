@@ -1,4 +1,5 @@
 const { Router } = require('express');
+const { aiRateLimit } = require('../ai/aiRateLimit');
 const { validate } = require('../../common/middlewares/validate');
 const { requireAuth } = require('../../common/middlewares/auth.middleware');
 const {
@@ -30,6 +31,7 @@ router.post(
   '/:projectId/data-model/generate',
   requireProjectMembership,
   requireRole(['owner', 'editor']),
+  aiRateLimit,
   generateDataModelController
 );
 
@@ -37,6 +39,7 @@ router.post(
   '/:projectId/data-model/refine',
   requireProjectMembership,
   requireRole(['owner', 'editor']),
+  aiRateLimit,
   validate(refineInstructionSchema),
   refineDataModelController
 );
