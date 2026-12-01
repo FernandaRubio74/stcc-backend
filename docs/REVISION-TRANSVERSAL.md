@@ -19,16 +19,16 @@ no solo lo tocado en los bloques anteriores.
 |---|---|---|---|
 | Alta | 3 | 3 | 0 |
 | Media | 5 | 5 | 0 |
-| Baja | 4 | 3 | 1 |
+| Baja | 4 | 4 | 0 |
 | Decisiones documentadas (sin cambio) | 4 | — | — |
 
 Estado de la verificacion automatica al cierre:
 
 | | |
 |---|---|
-| Backend | 605 tests, 67 suites, lint sin errores |
+| Backend | 630 tests, 69 suites, lint sin errores |
 | Frontend | 224 tests, 34 suites, lint y `tsc --noEmit` sin errores, build OK |
-| Cobertura backend | 93.01% sentencias, 75.52% ramas, 94.83% funciones, 93.79% lineas |
+| Cobertura backend | 94.06% sentencias, 77.39% ramas, 96.23% funciones, 94.84% lineas |
 
 ---
 
@@ -228,12 +228,25 @@ Siguen exportados sin uso externo `layoutOf`, `withDefaults`, `pickAccent` y
 `stableHash`. Son internos de su modulo y razonables como superficie de
 prueba; no se tocan.
 
-### B-04 (PENDIENTE) - `zod.email()` y los DTOs que no recortan
+### B-04 - Los DTOs no recortaban espacios
 
-`zod.email()` no recorta espacios, asi que `"  a@b.com "` se rechazaba como
-invalido. Se corrigio en `invitations.dto.js` con `.trim()`, pero **no se
-auditaron los demas DTOs** uno por uno. Queda como pendiente de bajo riesgo:
-el sintoma es un 400 ante una entrada que el usuario considera valida.
+`zod` no recorta, y eso daba dos sintomas distintos:
+
+- `.email()` rechazaba `"  a@b.com "` como **invalido**. Pasaba en registro,
+  login, invitar miembro y enviar invitacion.
+- `.min(1)` dejaba pasar un valor de **solo espacios**, asi que se podia
+  crear un proyecto llamado `"   "` o mandar un mensaje vacio al wizard.
+
+**Correccion:** `.trim()` antes de validar en los 5 DTOs afectados
+(`auth`, `members`, `invitations`, `projects`, `definition`, `architecture`).
+
+**Excepcion deliberada: la contrasena NO se recorta.** Un espacio al
+principio o al final es parte de la credencial que la persona eligio;
+recortarla la cambiaria en silencio, y hacerlo en el registro pero no en el
+login (o al reves) dejaria esa cuenta inaccesible. Hay un test que fija ese
+comportamiento para que nadie lo "arregle" despues.
+
+**Tests:** `tests/unit/dto-trim.test.js` (9).
 
 ---
 
@@ -339,10 +352,10 @@ pero medía sobre los archivos que los tests importaban, sin piso ni techo.
 
 | Metrica | Medido | Umbral |
 |---|---|---|
-| Sentencias | 93.01% | 90% |
-| Ramas | 75.52% | 72% |
-| Funciones | 94.83% | 92% |
-| Lineas | 93.79% | 90% |
+| Sentencias | 94.06% | 90% |
+| Ramas | 77.39% | 72% |
+| Funciones | 96.23% | 92% |
+| Lineas | 94.84% | 90% |
 
 - El job de CI pasa de `npm test` a `npm run test:coverage` y sube
   `coverage/` como artifact **tambien cuando los tests fallan**: justamente
