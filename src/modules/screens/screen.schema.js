@@ -55,6 +55,25 @@ const aiScreenMapResponseSchema = z.object({
   navigation: navigationSchema,
 });
 
+/**
+ * Variante tolerante para la respuesta de la IA en GENERACION.
+ *
+ * Diferencia con `aiScreenMapResponseSchema`: aca `layout` pasa sin validar
+ * (`z.unknown()`), y se valida despues pantalla por pantalla en
+ * layoutRecovery.js. El motivo es el blast radius: `layout` es la parte mas
+ * grande y compleja de la respuesta, y validarlo junto con el resto hace que
+ * un error de maquetado en UNA pantalla tire abajo el parse de toda la
+ * respuesta - el usuario perderia el mapa completo (pantallas, navegacion y
+ * referencias) por un detalle cosmetico.
+ *
+ * El mapa en si se sigue validando estricto, que es donde un error importa
+ * de verdad porque es el contrato que consumen las etapas siguientes.
+ */
+const aiScreenMapGenerationSchema = z.object({
+  screens: z.array(screenSchema.omit({ layout: true }).extend({ layout: z.unknown().optional() })).min(1),
+  navigation: navigationSchema,
+});
+
 module.exports = {
   screenElementSchema,
   screenSchema,
@@ -62,4 +81,5 @@ module.exports = {
   navigationEdgeSchema,
   navigationSchema,
   aiScreenMapResponseSchema,
+  aiScreenMapGenerationSchema,
 };

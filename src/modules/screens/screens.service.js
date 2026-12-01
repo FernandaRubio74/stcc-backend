@@ -15,8 +15,10 @@ const apiSpecService = require('../api-spec/api-spec.service');
 const { generateNavigationFlowchart } = require('./flowchart');
 const { validateRoleCoverage } = require('./coverage');
 const { validateScreenReferences } = require('./coherence');
-const { aiScreenMapResponseSchema, screensSchema, navigationSchema } = require('./screen.schema');
+const { aiScreenMapGenerationSchema, screensSchema, navigationSchema } = require('./screen.schema');
 const { SCREEN_MAP_SYSTEM_PROMPT, buildScreenMapUserContent } = require('./prompts');
+const { sanitizeScreensLayout, shouldRetryForLayout, bestOf } = require('./layoutRecovery');
+const { logger } = require('../../common/utils/logger');
 const { buildRefineUserContent } = require('../ai/refinePrompt');
 const {
   NoApprovedApiSpecError,
@@ -129,6 +131,66 @@ async function persistDraft(prismaClient, projectId, userId, screens, navigation
   return serializeVersion(created);
 }
 
+/**
+ * maxOutputTokens de la generacion del mapa.
+ *
+ * Subio de 16384 a 32768 porque ahora cada pantalla trae su `layout`
+ * completo (bloques con filas de ejemplo, textos de los 4 estados,
+ * acciones y anotaciones), que es varias veces mas texto que el mapa solo.
+ * Con el limite anterior la respuesta se truncaba y el JSON quedaba cortado
+ * a la mitad, lo que se manifestaba como AiResponseValidationError. El
+ * limite del modelo es 65536, asi que sigue habiendo margen.
+ */
+const MAX_OUTPUT_TOKENS_MAPA = 32768;
+
+/**
+ * Pide el mapa a la IA y recupera el maquetado invalido en vez de perder
+ * toda la generacion (ver layoutRecovery.js).
+ *
+ * Reintenta UNA sola vez, y solo si ninguna pantalla trajo maquetado valido
+ * (senial de que el modelo no entendio el formato). Si algunas si lo
+ * trajeron, reintentar costaria otra llamada completa para arreglar casos
+ * aislados que `deriveLayout` ya cubre.
+ */
+async function requestScreenMapWithLayout(ai, { systemPrompt, userContent, context }) {
+  const pedir = async () => {
+    const { screens, navigation } = await ai.requestStructuredJson({
+      systemPrompt,
+      userContent,
+      schema: aiScreenMapGenerationSchema,
+      maxOutputTokens: MAX_OUTPUT_TOKENS_MAPA,
+    });
+    return { ...sanitizeScreensLayout(screens), navigation };
+  };
+
+  let resultado = await pedir();
+
+  if (shouldRetryForLayout(resultado)) {
+    logger.warn('screen_layout_invalido', {
+      ...context,
+      intento: 1,
+      pantallasSinMaquetado: resultado.failures.length,
+      detalle: resultado.failures,
+    });
+    const reintento = await pedir();
+    resultado = bestOf(resultado, reintento);
+  }
+
+  if (resultado.failures.length > 0) {
+    // No es un error: esas pantallas caen en deriveLayout y se ven simples.
+    // Se loguea para poder detectar que el prompt o el schema se
+    // desincronizaron, que de otra forma solo se notaria mirando maquetas.
+    logger.warn('screen_layout_derivado', {
+      ...context,
+      pantallasSinMaquetado: resultado.failures.map((f) => f.screen),
+      pantallasConMaquetado: resultado.withLayout,
+      detalle: resultado.failures,
+    });
+  }
+
+  return resultado;
+}
+
 /** T-027.1-3 - Genera (o regenera) el mapa de pantallas a partir del MVP y el modelo/API aprobados. */
 async function generateScreenMap(projectId, userId, deps = {}) {
   const prismaClient = deps.prisma || defaultPrisma;
@@ -138,11 +200,19 @@ async function generateScreenMap(projectId, userId, deps = {}) {
   const definition = await prismaClient.projectDefinition.findUnique({ where: { projectId } });
   const mvpScope = definition?.mvpScope && typeof definition.mvpScope === 'object' ? definition.mvpScope : {};
 
-  const { screens, navigation } = await ai.requestStructuredJson({
+  const { screens, navigation } = await requestScreenMapWithLayout(ai, {
     systemPrompt: SCREEN_MAP_SYSTEM_PROMPT,
-    userContent: buildScreenMapUserContent({ mvpScope, entities: dataModel.entities, endpoints: apiSpec.endpoints }),
-    schema: aiScreenMapResponseSchema,
-    maxOutputTokens: 16384,
+    userContent: buildScreenMapUserContent({
+      mvpScope,
+      entities: dataModel.entities,
+      endpoints: apiSpec.endpoints,
+      // Dominio y tipos de usuario: sin esto los datos de ejemplo del
+      // maquetado salen genericos, que es justo lo que hacia que la maqueta
+      // se viera como un esqueleto.
+      problemSummary: definition?.problemSummary,
+      targetUsers: definition?.targetUsers,
+    }),
+    context: { projectId, action: 'generate' },
   });
 
   validateScreenMap(screens, navigation, { mvpScope, dataModel, apiSpec });
@@ -166,15 +236,20 @@ async function refineScreens(projectId, userId, instruction, deps = {}) {
     );
   }
 
-  const { screens, navigation } = await ai.requestStructuredJson({
+  const { screens, navigation } = await requestScreenMapWithLayout(ai, {
     systemPrompt: SCREEN_MAP_SYSTEM_PROMPT,
     userContent: buildRefineUserContent(
-      buildScreenMapUserContent({ mvpScope, entities: dataModel.entities, endpoints: apiSpec.endpoints }),
+      buildScreenMapUserContent({
+        mvpScope,
+        entities: dataModel.entities,
+        endpoints: apiSpec.endpoints,
+        problemSummary: definition?.problemSummary,
+        targetUsers: definition?.targetUsers,
+      }),
       { screens: current.screens, navigation: current.navigation },
       instruction
     ),
-    schema: aiScreenMapResponseSchema,
-    maxOutputTokens: 16384,
+    context: { projectId, action: 'refine' },
   });
 
   validateScreenMap(screens, navigation, { mvpScope, dataModel, apiSpec });

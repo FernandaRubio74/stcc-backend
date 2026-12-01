@@ -194,4 +194,106 @@ describe('etapas posiblemente desactualizadas (regla A: regenerar una etapa prev
     // Una advertencia no bloquea.
     expect(result.isConsistent).toBe(true);
   });
+
+  /**
+   * Hallazgo de la revision transversal: la cadena terminaba en pantallas,
+   * asi que la arquitectura y el plan de pruebas - que tambien se derivan de
+   * las etapas anteriores - nunca avisaban nada al re-aprobar una previa.
+   */
+  test('el plan de pruebas aprobado ANTES que el modelo de datos tambien queda marcado', async () => {
+    const owner = await prisma.user.create({ data: { email: 'owner8@ideator.com', fullName: 'Owner' } });
+    const project = await projectsService.createProject({ name: 'Proyecto', userId: owner.id });
+
+    await prisma.testPlanVersion.create({
+      data: {
+        projectId: project.id,
+        versionNumber: 1,
+        status: 'APPROVED',
+        content: { requirements: [], cases: [] },
+        createdById: owner.id,
+        approvedById: owner.id,
+        approvedAt: new Date('2026-01-01T10:00:00Z'),
+      },
+    });
+    await prisma.dataModelVersion.create({
+      data: {
+        projectId: project.id,
+        versionNumber: 1,
+        status: 'APPROVED',
+        entities: VALID_ENTITIES,
+        createdById: owner.id,
+        approvedById: owner.id,
+        approvedAt: new Date('2026-01-02T10:00:00Z'),
+      },
+    });
+
+    const result = await consistencyService.checkConsistency(project.id);
+    const stale = result.issues.filter((issue) => issue.rule === 'stage-outdated');
+
+    expect(stale.some((issue) => issue.stages.includes('testing'))).toBe(true);
+    expect(result.isConsistent).toBe(true);
+  });
+
+  test('la arquitectura seleccionada ANTES que el modelo tambien queda marcada', async () => {
+    const owner = await prisma.user.create({ data: { email: 'owner9@ideator.com', fullName: 'Owner' } });
+    const project = await projectsService.createProject({ name: 'Proyecto', userId: owner.id });
+
+    await prisma.projectArchitecture.create({
+      data: {
+        projectId: project.id,
+        selectedId: 'modular-monolith',
+        justification: 'x',
+        selectedAt: new Date('2026-01-01T10:00:00Z'),
+        selectedById: owner.id,
+      },
+    });
+    await prisma.dataModelVersion.create({
+      data: {
+        projectId: project.id,
+        versionNumber: 1,
+        status: 'APPROVED',
+        entities: VALID_ENTITIES,
+        createdById: owner.id,
+        approvedById: owner.id,
+        approvedAt: new Date('2026-01-02T10:00:00Z'),
+      },
+    });
+
+    const result = await consistencyService.checkConsistency(project.id);
+    const stale = result.issues.filter((issue) => issue.rule === 'stage-outdated');
+
+    expect(stale.some((issue) => issue.stages.includes('architecture'))).toBe(true);
+  });
+
+  /**
+   * La definicion queda FUERA de la cadena a proposito: no tiene fecha de
+   * aprobacion, y lo unico disponible seria updatedAt, que cambia con cada
+   * mensaje del wizard. Usarlo marcaria todas las etapas posteriores como
+   * desactualizadas despues de cualquier charla, incluso una que no cambio
+   * nada.
+   */
+  test('la definicion no genera avisos de desactualizacion', async () => {
+    const owner = await prisma.user.create({ data: { email: 'owner10@ideator.com', fullName: 'Owner' } });
+    const project = await projectsService.createProject({ name: 'Proyecto', userId: owner.id });
+
+    await prisma.projectDefinition.create({
+      data: { projectId: project.id, problemSummary: 'Algo', mvpScope: { in: [], out: [] } },
+    });
+    await prisma.dataModelVersion.create({
+      data: {
+        projectId: project.id,
+        versionNumber: 1,
+        status: 'APPROVED',
+        entities: VALID_ENTITIES,
+        createdById: owner.id,
+        approvedById: owner.id,
+        approvedAt: new Date('2026-01-01T10:00:00Z'),
+      },
+    });
+
+    const result = await consistencyService.checkConsistency(project.id);
+    const stale = result.issues.filter((issue) => issue.rule === 'stage-outdated');
+
+    expect(stale.some((issue) => issue.stages.includes('definition'))).toBe(false);
+  });
 });

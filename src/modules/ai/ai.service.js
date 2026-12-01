@@ -13,8 +13,16 @@
  * turno ahora la maneja el framework de agentes en vez de un fetch directo.
  */
 const { z } = require('zod');
+const env = require('../../config/env');
 const { runAgentTurn } = require('./adk/runAgentTurn');
 const { AiResponseValidationError } = require('./ai.errors');
+
+// Dos niveles de razonamiento distintos segun la clase de llamada (ver
+// config/env.js): generar un artefacto que debe cumplir un schema estricto
+// justifica pagar razonamiento; el ida y vuelta del wizard prioriza que la
+// persona no espere.
+const NIVEL_TAREA = () => env.ai.gemini.thinkingLevelTask;
+const NIVEL_CHAT = () => env.ai.gemini.thinkingLevelChat;
 
 const aiTurnResponseSchema = z.object({
   reply: z.string().min(1),
@@ -34,6 +42,7 @@ async function requestStructuredJson({ systemPrompt, userContent, schema, maxOut
       systemPrompt,
       messages: [{ role: 'user', content: userContent }],
       maxOutputTokens,
+      thinkingLevel: NIVEL_TAREA(),
     },
     deps
   );
@@ -63,7 +72,10 @@ async function requestStructuredJson({ systemPrompt, userContent, schema, maxOut
  * @param {object} [deps] se reenvia tal cual a completeWithRetry (ver ai.client)
  */
 async function requestStructuredTurn({ systemPrompt, messages, maxOutputTokens }, deps = {}) {
-  const raw = await runAgentTurn({ name: 'genial-wizard-agent', systemPrompt, messages, maxOutputTokens }, deps);
+  const raw = await runAgentTurn(
+    { name: 'genial-wizard-agent', systemPrompt, messages, maxOutputTokens, thinkingLevel: NIVEL_CHAT() },
+    deps
+  );
 
   let parsed;
   try {
@@ -104,6 +116,7 @@ async function requestSuggestions({ systemPrompt, userContent, maxOutputTokens }
       systemPrompt,
       messages: [{ role: 'user', content: userContent }],
       maxOutputTokens,
+      thinkingLevel: NIVEL_CHAT(),
     },
     deps
   );

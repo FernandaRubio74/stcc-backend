@@ -1,4 +1,5 @@
 const { Router } = require('express');
+const { aiRateLimit } = require('../ai/aiRateLimit');
 const { validate } = require('../../common/middlewares/validate');
 const { requireAuth } = require('../../common/middlewares/auth.middleware');
 const { requireProjectMembership } = require('../../common/middlewares/project-member.middleware');
@@ -27,6 +28,7 @@ router.post(
   '/:projectId/api-spec/generate',
   requireProjectMembership,
   requireRole(['owner', 'editor']),
+  aiRateLimit,
   generateApiSpecController
 );
 
@@ -34,6 +36,7 @@ router.post(
   '/:projectId/api-spec/refine',
   requireProjectMembership,
   requireRole(['owner', 'editor']),
+  aiRateLimit,
   validate(refineInstructionSchema),
   refineApiSpecController
 );
