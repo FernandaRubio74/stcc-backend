@@ -24,6 +24,13 @@ const { AiResponseValidationError } = require('./ai.errors');
 const NIVEL_TAREA = () => env.ai.gemini.thinkingLevelTask;
 const NIVEL_CHAT = () => env.ai.gemini.thinkingLevelChat;
 
+// Tambien el MODELO cambia por clase de llamada: el que modela mejor un
+// artefacto es 3x mas lento en el chat y no soporta el nivel `minimal` (ver
+// la medicion en config/env.js). Se eligen juntos a proposito: un modelo y
+// un nivel que no se soportan entre si fallan en cada llamada.
+const MODELO_TAREA = () => env.ai.gemini.modelTask;
+const MODELO_CHAT = () => env.ai.gemini.modelChat;
+
 const aiTurnResponseSchema = z.object({
   reply: z.string().min(1),
   stageComplete: z.boolean().default(false),
@@ -42,6 +49,7 @@ async function requestStructuredJson({ systemPrompt, userContent, schema, maxOut
       systemPrompt,
       messages: [{ role: 'user', content: userContent }],
       maxOutputTokens,
+      model: MODELO_TAREA(),
       thinkingLevel: NIVEL_TAREA(),
     },
     deps
@@ -73,7 +81,14 @@ async function requestStructuredJson({ systemPrompt, userContent, schema, maxOut
  */
 async function requestStructuredTurn({ systemPrompt, messages, maxOutputTokens }, deps = {}) {
   const raw = await runAgentTurn(
-    { name: 'genial-wizard-agent', systemPrompt, messages, maxOutputTokens, thinkingLevel: NIVEL_CHAT() },
+    {
+      name: 'genial-wizard-agent',
+      systemPrompt,
+      messages,
+      maxOutputTokens,
+      model: MODELO_CHAT(),
+      thinkingLevel: NIVEL_CHAT(),
+    },
     deps
   );
 
@@ -116,6 +131,7 @@ async function requestSuggestions({ systemPrompt, userContent, maxOutputTokens }
       systemPrompt,
       messages: [{ role: 'user', content: userContent }],
       maxOutputTokens,
+      model: MODELO_CHAT(),
       thinkingLevel: NIVEL_CHAT(),
     },
     deps

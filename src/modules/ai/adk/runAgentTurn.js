@@ -59,7 +59,12 @@ function sleep(ms) {
 // Azure: al tirar la excepcion antes de que exista un Runner, no pasa por
 // el event loop del ADK (que convierte las excepciones de un BaseLlm propio
 // en un evento generico "UNKNOWN_ERROR", perdiendo el mensaje especifico).
-function selectModel({ maxOutputTokens, deps }) {
+/**
+ * `model` explicito gana sobre el de la config: cada clase de llamada elige
+ * el suyo (ver config/env.js, modelTask y modelChat). Si no se pasa, se usa
+ * el de artefactos, que es el default historico.
+ */
+function selectModel({ maxOutputTokens, deps, model }) {
   const { gemini } = env.ai;
   const hasVertexProject = Boolean(deps.vertexProject || gemini.vertexProject);
   const hasGeminiApiKey = Boolean(deps.geminiApiKey || gemini.apiKey);
@@ -71,7 +76,7 @@ function selectModel({ maxOutputTokens, deps }) {
       throw new AiProviderError('Falta configuracion de Vertex AI (GOOGLE_CLOUD_PROJECT)');
     }
     return new Gemini({
-      model: deps.geminiModel || gemini.model,
+      model: deps.geminiModel || model || gemini.model,
       vertexai: true,
       project,
       location: deps.vertexLocation || gemini.vertexLocation,
@@ -82,7 +87,7 @@ function selectModel({ maxOutputTokens, deps }) {
     if (!apiKey) {
       throw new AiProviderError('Falta configuracion de Gemini (GEMINI_API_KEY)');
     }
-    return new Gemini({ model: deps.geminiModel || gemini.model, apiKey });
+    return new Gemini({ model: deps.geminiModel || model || gemini.model, apiKey });
   }
   return new AzureFoundryLlm({ maxOutputTokens, deps });
 }
@@ -143,11 +148,11 @@ function thinkingConfigFor(thinkingLevel) {
   return { thinkingConfig: { thinkingLevel } };
 }
 
-async function runAgentTurnOnce({ name, systemPrompt, messages, maxOutputTokens, thinkingLevel }, deps = {}) {
-  const model = selectModel({ maxOutputTokens, deps });
+async function runAgentTurnOnce({ name, systemPrompt, messages, maxOutputTokens, thinkingLevel, model }, deps = {}) {
+  const llm = selectModel({ maxOutputTokens, deps, model });
   const agent = new Agent({
     name,
-    model,
+    model: llm,
     instruction: escapeInstructionBraces(systemPrompt),
     generateContentConfig: {
       // Fuerza JSON valido en Gemini (equivalente al response_format:
@@ -205,7 +210,7 @@ async function runAgentTurnOnce({ name, systemPrompt, messages, maxOutputTokens,
 }
 
 /**
- * @param {{name: string, systemPrompt: string, messages: Array<{role: 'user'|'assistant', content: string}>, maxOutputTokens?: number, thinkingLevel?: 'minimal'|'low'|'medium'|'high'}} params
+ * @param {{name: string, systemPrompt: string, messages: Array<{role: 'user'|'assistant', content: string}>, maxOutputTokens?: number, thinkingLevel?: 'minimal'|'low'|'medium'|'high', model?: string}} params
  *   `messages` sigue la misma convencion que ya usaba ai.client.js: el
  *   ultimo elemento es el turno nuevo, los anteriores son el historial.
  * @param {object} [deps] se reenvia a AzureFoundryLlm -> completeWithRetry
