@@ -22,13 +22,16 @@ function handleDomainErrors(err, context = {}) {
   ) {
     return { status: 409, body: { error: err.message } };
   }
+  // 409 y no 502: desde que el borrador se guarda con avisos, estos errores
+  // solo salen AL APROBAR, y ahi significan "no se puede aprobar todavia"
+  // (conflicto con el estado actual), no "la IA devolvio algo invalido".
   if (
     err instanceof MvpCoverageError ||
     err instanceof ScreenReferenceError ||
     err instanceof RoleCoverageError ||
     err instanceof InvalidNavigationError
   ) {
-    return { status: 502, body: { error: err.message } };
+    return { status: 409, body: { error: err.message } };
   }
   if (isAiFailure(err)) {
     logAiFailure(err, { stage: 'screens', ...context });

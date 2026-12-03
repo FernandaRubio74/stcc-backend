@@ -66,6 +66,11 @@ async function approveVersionController(req, res) {
     if (err instanceof DraftNotFoundError) {
       return res.status(409).json({ error: err.message });
     }
+    // Desde que el borrador se guarda con avisos, la coherencia se exige al
+    // aprobar. 409: conflicto con el estado actual, no un fallo del proveedor.
+    if (err instanceof NoApprovedVersionError || err instanceof EndpointEntityMismatchError) {
+      return res.status(409).json({ error: err.message });
+    }
     throw err;
   }
 }

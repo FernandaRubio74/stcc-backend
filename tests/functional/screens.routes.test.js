@@ -159,7 +159,7 @@ describe('POST /projects/:projectId/screens/generate', () => {
     expect(res.body.screens).toHaveLength(1);
   });
 
-  test('responde 502 si un elemento referencia un campo o endpoint que no existe', async () => {
+  test('guarda el mapa con avisos si un elemento referencia algo que no existe', async () => {
     const owner = await crearUsuario('owner6@ideator.com');
     const project = await crearProyecto(tokenDe(owner.id));
     await crearContextoAprobado(project.id, owner.id);
@@ -177,7 +177,9 @@ describe('POST /projects/:projectId/screens/generate', () => {
       .post(`/projects/${project.id}/screens/generate`)
       .set('Authorization', `Bearer ${tokenDe(owner.id)}`);
 
-    expect(res.status).toBe(502);
+    // Ya no se descarta el mapa: se guarda con los avisos adjuntos.
+    expect(res.status).toBe(201);
+    expect(res.body.mapIssues.invalidReferences).toHaveLength(1);
   });
 });
 

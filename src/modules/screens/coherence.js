@@ -21,12 +21,13 @@ function buildDataFieldSet(entities) {
   return fields;
 }
 
-function validateScreenReferences(screens, { entities, endpoints }) {
+/** @returns {string[]} descripciones de cada referencia inexistente. */
+function findInvalidScreenReferences(screens, { entities, endpoints }) {
   const dataFields = buildDataFieldSet(entities);
   const endpointRefs = new Set((endpoints || []).map(buildEndpointRef));
 
   const invalid = [];
-  screens.forEach((screen) => {
+  (screens || []).forEach((screen) => {
     (screen.mainElements || []).forEach((element) => {
       if (element.dataField && !dataFields.has(element.dataField)) {
         invalid.push(`"${screen.name}" -> "${element.label}" referencia el campo "${element.dataField}", que no existe en el modelo de datos aprobado`);
@@ -37,9 +38,19 @@ function validateScreenReferences(screens, { entities, endpoints }) {
     });
   });
 
+  return invalid;
+}
+
+function validateScreenReferences(screens, context) {
+  const invalid = findInvalidScreenReferences(screens, context);
   if (invalid.length > 0) {
     throw new ScreenReferenceError(`Las pantallas referencian datos o endpoints inexistentes: ${invalid.join('; ')}`);
   }
 }
 
-module.exports = { validateScreenReferences, buildEndpointRef, buildDataFieldSet };
+module.exports = {
+  findInvalidScreenReferences,
+  validateScreenReferences,
+  buildEndpointRef,
+  buildDataFieldSet,
+};
