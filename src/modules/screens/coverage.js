@@ -155,11 +155,15 @@ function findUncoveredMvpFeatures(screens, mvpScope, context = {}) {
 // pantallas tiene que ser exactamente el conjunto completo. Un valor que
 // no sea uno de los 3 roles reales ya es imposible (lo rechaza el schema
 // de zod antes de llegar aca).
-function validateRoleCoverage(screens) {
+/** @returns {string[]} roles sin ninguna pantalla visible. Vacio = cubiertos. */
+function findUncoveredRoles(screens) {
   const covered = new Set();
-  screens.forEach((screen) => (screen.visibleToRoles || []).forEach((role) => covered.add(role)));
+  (screens || []).forEach((screen) => (screen.visibleToRoles || []).forEach((role) => covered.add(role)));
+  return ALL_PROJECT_ROLES.filter((role) => !covered.has(role));
+}
 
-  const missing = ALL_PROJECT_ROLES.filter((role) => !covered.has(role));
+function validateRoleCoverage(screens) {
+  const missing = findUncoveredRoles(screens);
   if (missing.length > 0) {
     throw new RoleCoverageError(
       `Los siguientes roles no tienen ninguna pantalla visible para ellos: ${missing.join(', ')}`
@@ -167,4 +171,4 @@ function validateRoleCoverage(screens) {
   }
 }
 
-module.exports = { findUncoveredMvpFeatures, validateRoleCoverage, ALL_PROJECT_ROLES };
+module.exports = { findUncoveredMvpFeatures, findUncoveredRoles, validateRoleCoverage, ALL_PROJECT_ROLES };

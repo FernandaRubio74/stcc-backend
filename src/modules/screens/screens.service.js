@@ -13,8 +13,8 @@ const defaultAiService = require('../ai/ai.service');
 const dataModelService = require('../data-model/data-model.service');
 const apiSpecService = require('../api-spec/api-spec.service');
 const { generateNavigationFlowchart } = require('./flowchart');
-const { validateRoleCoverage } = require('./coverage');
-const { validateScreenReferences } = require('./coherence');
+const { validateRoleCoverage, findUncoveredRoles } = require('./coverage');
+const { validateScreenReferences, findInvalidScreenReferences } = require('./coherence');
 const { aiScreenMapGenerationSchema, screensSchema, navigationSchema } = require('./screen.schema');
 const { SCREEN_MAP_SYSTEM_PROMPT, buildScreenMapUserContent } = require('./prompts');
 const { sanitizeScreensLayout, shouldRetryForLayout, bestOf } = require('./layoutRecovery');
@@ -91,19 +91,65 @@ async function loadApprovedContext(projectId, deps) {
  * findUncoveredMvpFeatures). La fuga de alcance la detecta el motor de
  * consistencia por artefacto individual antes de la generacion final.
  */
+/** "from"/"to" de navigation tienen que ser pantallas que existan. */
+function findInvalidEdges(screens, navigation) {
+  const screenNames = new Set((screens || []).map((s) => s.name));
+  return (navigation || [])
+    .filter((edge) => !screenNames.has(edge.from) || !screenNames.has(edge.to))
+    .map((edge) => `${edge.from} -> ${edge.to}`);
+}
+
+/**
+ * ENCUENTRA los problemas del mapa, sin tirar.
+ *
+ * @returns {{uncoveredRoles: string[], invalidReferences: string[], invalidEdges: string[]}|null}
+ *   null si no hay ninguno.
+ */
+function findScreenMapIssues(screens, navigation, { dataModel, apiSpec }) {
+  const uncoveredRoles = findUncoveredRoles(screens);
+  const invalidReferences = findInvalidScreenReferences(screens, {
+    entities: dataModel.entities,
+    endpoints: apiSpec.endpoints,
+  });
+  const invalidEdges = findInvalidEdges(screens, navigation);
+
+  const hayAlgo = uncoveredRoles.length > 0 || invalidReferences.length > 0 || invalidEdges.length > 0;
+  return hayAlgo ? { uncoveredRoles, invalidReferences, invalidEdges } : null;
+}
+
+/**
+ * EXIGE que el mapa sea coherente. La usa solo aprobar.
+ *
+ * Se mantiene el orden original de los chequeos para que el mensaje de
+ * error sea el mismo que antes ante el mismo problema.
+ */
 function validateScreenMap(screens, navigation, { dataModel, apiSpec }) {
   validateRoleCoverage(screens);
   validateScreenReferences(screens, { entities: dataModel.entities, endpoints: apiSpec.endpoints });
-  // "from"/"to" de navigation deben ser pantallas reales (igual chequeo
-  // que ya hacia flowchart.js implicitamente al generar el diagrama, pero
-  // ahora explicito y antes de persistir nada).
-  const screenNames = new Set(screens.map((s) => s.name));
-  const invalidEdges = navigation.filter((edge) => !screenNames.has(edge.from) || !screenNames.has(edge.to));
+
+  const invalidEdges = findInvalidEdges(screens, navigation);
   if (invalidEdges.length > 0) {
     throw new InvalidNavigationError(
-      `La navegacion referencia pantallas que no existen: ${invalidEdges.map((e) => `${e.from} -> ${e.to}`).join(', ')}`
+      `La navegacion referencia pantallas que no existen: ${invalidEdges.join(', ')}`
     );
   }
+}
+
+/**
+ * Guarda el borrador y le adjunta los problemas encontrados, en vez de
+ * descartarlo. Mismo patron que testing/persistDraftWithCoverage y que
+ * api-spec/persistDraftWithCoherence.
+ *
+ * Antes se validaba ANTES de persistir y se tiraba: un rol sin pantalla, o
+ * una referencia a un campo que ya no existia, descartaba el mapa completo.
+ * El usuario pedia un ajuste, recibia un 502 y se quedaba sin ver que habia
+ * cambiado, teniendo que regenerar todo y pagar otra llamada a la IA.
+ *
+ * `mapIssues` es ADITIVO: null cuando esta todo bien.
+ */
+async function persistDraftWithIssues(prismaClient, projectId, userId, screens, navigation, context) {
+  const draft = await persistDraft(prismaClient, projectId, userId, screens, navigation);
+  return { ...draft, mapIssues: findScreenMapIssues(screens, navigation, context) };
 }
 
 async function persistDraft(prismaClient, projectId, userId, screens, navigation) {
@@ -215,8 +261,11 @@ async function generateScreenMap(projectId, userId, deps = {}) {
     context: { projectId, action: 'generate' },
   });
 
-  validateScreenMap(screens, navigation, { mvpScope, dataModel, apiSpec });
-  return persistDraft(prismaClient, projectId, userId, screens, navigation);
+  return persistDraftWithIssues(prismaClient, projectId, userId, screens, navigation, {
+    mvpScope,
+    dataModel,
+    apiSpec,
+  });
 }
 
 /** "Ajustar con IA" (chatbot transversal) - ver data-model.service.js:refineDataModel para el mismo patron. */
@@ -252,8 +301,11 @@ async function refineScreens(projectId, userId, instruction, deps = {}) {
     context: { projectId, action: 'refine' },
   });
 
-  validateScreenMap(screens, navigation, { mvpScope, dataModel, apiSpec });
-  return persistDraft(prismaClient, projectId, userId, screens, navigation);
+  return persistDraftWithIssues(prismaClient, projectId, userId, screens, navigation, {
+    mvpScope,
+    dataModel,
+    apiSpec,
+  });
 }
 
 /** Edicion manual del DRAFT, revalidada contra el modelo/API/MVP/roles vigentes. */
@@ -266,8 +318,13 @@ async function updateScreens(projectId, userId, screens, navigation, deps = {}) 
   const definition = await prismaClient.projectDefinition.findUnique({ where: { projectId } });
   const mvpScope = definition?.mvpScope && typeof definition.mvpScope === 'object' ? definition.mvpScope : {};
 
-  validateScreenMap(parsedScreens, parsedNavigation, { mvpScope, dataModel, apiSpec });
-  return persistDraft(prismaClient, projectId, userId, parsedScreens, parsedNavigation);
+  // La edicion manual tambien guarda con avisos: permite dejar un trabajo a
+  // medias sin perderlo, igual que la generacion.
+  return persistDraftWithIssues(prismaClient, projectId, userId, parsedScreens, parsedNavigation, {
+    mvpScope,
+    dataModel,
+    apiSpec,
+  });
 }
 
 /** Aprueba el DRAFT vigente: queda inmutable y es el que usan Pruebas y los documentos finales. */
@@ -279,6 +336,17 @@ async function approveVersion(projectId, userId, deps = {}) {
     throw new DraftNotFoundError('No hay una version en edicion para aprobar');
   }
 
+  // La coherencia se exige AL APROBAR, no al generar. El borrador puede
+  // quedar con avisos (ver persistDraftWithIssues) para no perder el
+  // trabajo, pero lo que consumen Pruebas y los documentos finales son las
+  // versiones APROBADAS: aca la invariante no se negocia.
+  //
+  // Se revalida contra el modelo y la API VIGENTES, no contra los que habia
+  // al generar: si alguno se re-aprobo en el medio, un mapa que era
+  // coherente puede haber dejado de serlo.
+  const { dataModel, apiSpec } = await loadApprovedContext(projectId, deps);
+  validateScreenMap(latest.screens, latest.navigation, { dataModel, apiSpec });
+
   const approved = await prismaClient.screenMapVersion.update({
     where: { id: latest.id },
     data: { status: 'APPROVED', approvedAt: new Date(), approvedById: userId },
@@ -287,6 +355,7 @@ async function approveVersion(projectId, userId, deps = {}) {
 }
 
 module.exports = {
+  findScreenMapIssues,
   getScreenMapState,
   generateScreenMap,
   refineScreens,

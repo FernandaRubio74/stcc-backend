@@ -251,52 +251,87 @@ describe('generateScreenMap', () => {
     expect(draft.screens).toHaveLength(1);
   });
 
-  test('propaga RoleCoverageError si algun rol no tiene ninguna pantalla visible', async () => {
+  /**
+   * Cambio de comportamiento deliberado: antes se validaba ANTES de
+   * persistir y se tiraba, asi que un rol sin pantalla o una referencia a un
+   * campo inexistente descartaba el mapa COMPLETO. El usuario pedia un
+   * ajuste, recibia un 502 y se quedaba sin ver que habia cambiado, teniendo
+   * que regenerar todo y pagar otra llamada a la IA.
+   *
+   * Ahora el borrador SE GUARDA con los problemas adjuntos en `mapIssues`,
+   * y la coherencia se exige al aprobar.
+   */
+  test('un rol sin cobertura no descarta el mapa: se guarda y se avisa', async () => {
     const { owner, project } = await crearProyectoConContextoAprobado();
     const screensSinRol = [{ ...VALID_SCREENS[0], visibleToRoles: ['owner'] }];
 
-    await expect(
-      screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(screensSinRol) })
-    ).rejects.toThrow(RoleCoverageError);
+    const draft = await screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(screensSinRol) });
+
+    expect(draft.status).toBe('DRAFT');
+    expect(draft.screens).toHaveLength(1);
+    expect(draft.mapIssues.uncoveredRoles).toEqual(['editor', 'viewer']);
   });
 
-  test('propaga ScreenReferenceError si un elemento referencia un campo que no existe en el modelo aprobado', async () => {
+  test('una referencia a un campo inexistente se guarda y se avisa', async () => {
     const { owner, project } = await crearProyectoConContextoAprobado();
-    const screensConCampoInventado = [
+    const conCampoInventado = [
       {
         ...VALID_SCREENS[0],
-        mainElements: [
-          { type: 'list', label: 'Lista', dataField: 'Ticket.campoInventado', endpointRef: null },
-        ],
+        mainElements: [{ type: 'list', label: 'Lista', dataField: 'Ticket.campoInventado', endpointRef: null }],
       },
     ];
 
-    await expect(
-      screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(screensConCampoInventado) })
-    ).rejects.toThrow(ScreenReferenceError);
+    const draft = await screensService.generateScreenMap(project.id, owner.id, {
+      ai: fakeAi(conCampoInventado),
+    });
+
+    expect(draft.mapIssues.invalidReferences).toHaveLength(1);
+    expect(draft.mapIssues.invalidReferences[0]).toContain('campoInventado');
   });
 
-  test('propaga ScreenReferenceError si un elemento referencia un endpoint que no existe en la API aprobada', async () => {
+  test('una referencia a un endpoint inexistente se guarda y se avisa', async () => {
     const { owner, project } = await crearProyectoConContextoAprobado();
-    const screensConEndpointInventado = [
+    const conEndpointInventado = [
       {
         ...VALID_SCREENS[0],
         mainElements: [{ type: 'button', label: 'Borrar', dataField: null, endpointRef: 'DELETE /tickets/1' }],
       },
     ];
 
-    await expect(
-      screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(screensConEndpointInventado) })
-    ).rejects.toThrow(ScreenReferenceError);
+    const draft = await screensService.generateScreenMap(project.id, owner.id, {
+      ai: fakeAi(conEndpointInventado),
+    });
+
+    expect(draft.mapIssues.invalidReferences[0]).toContain('DELETE /tickets/1');
   });
 
-  test('propaga InvalidNavigationError si la navegacion referencia una pantalla que no existe', async () => {
+  test('una navegacion a una pantalla inexistente se guarda y se avisa', async () => {
     const { owner, project } = await crearProyectoConContextoAprobado();
     const navegacionInvalida = [{ from: 'Cola de tickets', to: 'Pantalla fantasma', label: 'ver' }];
 
-    await expect(
-      screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(VALID_SCREENS, navegacionInvalida) })
-    ).rejects.toThrow(InvalidNavigationError);
+    const draft = await screensService.generateScreenMap(project.id, owner.id, {
+      ai: fakeAi(VALID_SCREENS, navegacionInvalida),
+    });
+
+    expect(draft.mapIssues.invalidEdges).toEqual(['Cola de tickets -> Pantalla fantasma']);
+  });
+
+  test('mapIssues es null cuando el mapa esta bien', async () => {
+    const { owner, project } = await crearProyectoConContextoAprobado();
+
+    const draft = await screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(VALID_SCREENS) });
+
+    expect(draft.mapIssues).toBeNull();
+  });
+
+  // La invariante que importa: Pruebas y los documentos finales consumen las
+  // versiones APROBADAS, y aprobar si valida.
+  test('aprobar SI falla si el mapa quedo con problemas', async () => {
+    const { owner, project } = await crearProyectoConContextoAprobado();
+    const screensSinRol = [{ ...VALID_SCREENS[0], visibleToRoles: ['owner'] }];
+    await screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(screensSinRol) });
+
+    await expect(screensService.approveVersion(project.id, owner.id)).rejects.toThrow(RoleCoverageError);
   });
 
   test('propaga AiResponseValidationError si la IA devuelve una estructura invalida', async () => {
@@ -321,15 +356,15 @@ describe('updateScreens / approveVersion', () => {
     expect(draft.screens[0].purpose).toBe('Nuevo proposito, priorizacion de tickets');
   });
 
-  test('rechaza la edicion manual si deja un rol sin cobertura', async () => {
+  test('la edicion manual que deja un rol sin cobertura tambien se guarda con avisos', async () => {
     const { owner, project } = await crearProyectoConContextoAprobado();
     await screensService.generateScreenMap(project.id, owner.id, { ai: fakeAi(VALID_SCREENS) });
+    const editado = [{ ...VALID_SCREENS[0], visibleToRoles: ['owner'] }];
 
-    const editadoSinRol = [{ ...VALID_SCREENS[0], visibleToRoles: ['owner'] }];
+    const draft = await screensService.updateScreens(project.id, owner.id, editado, []);
 
-    await expect(screensService.updateScreens(project.id, owner.id, editadoSinRol, [])).rejects.toThrow(
-      RoleCoverageError
-    );
+    expect(draft.screens[0].visibleToRoles).toEqual(['owner']);
+    expect(draft.mapIssues.uncoveredRoles).toEqual(['editor', 'viewer']);
   });
 
   test('aprueba el DRAFT vigente', async () => {
