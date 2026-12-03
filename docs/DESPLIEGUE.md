@@ -116,7 +116,18 @@ JSON en el servidor apuntado por `GOOGLE_APPLICATION_CREDENTIALS`.
 ## Paso 4 — Backend (Render)
 
 1. En https://render.com crear un **Web Service** y conectar el repo
-   `stcc-backend`, rama `develop` (o `main` si ya mergeaste).
+   `stcc-backend`, rama **`develop`**.
+
+   Elegir una y anotarla, porque despues no es evidente: esta instruccion
+   decia "develop (o main si ya mergeaste)", y esa ambiguedad costo tiempo
+   real de diagnostico. Se mergeaba a `develop`, se verificaba produccion,
+   seguia con el codigo viejo, y se abrian PRs de release a `main` creyendo
+   que eso era lo que faltaba - cuando el codigo ya estaba en la rama que
+   Render seguia y lo que faltaba era que el deploy se disparara.
+
+   Si **Auto-Deploy** esta en "No" (Settings -> Build and Deploy), ningun
+   merge despliega nada y hay que usar **Manual Deploy -> Deploy latest
+   commit**. Conviene activarlo.
 2. Configuración:
 
    | Campo | Valor |
@@ -250,6 +261,8 @@ cada request con su `requestId`, método, ruta, status y duración.
 | Vertex da `Publisher model was not found` | `GOOGLE_CLOUD_LOCATION` es una región | Ponerla en `global` |
 | Pusiste las variables de Vertex y sigue gastando cuota gratuita | Falta `GOOGLE_CLOUD_PROJECT`, que es la que activa Vertex | Definirla |
 | La primera llamada tarda 30 s | El plan gratuito durmió el servicio | Esperar o pasar a plan pago |
+| Mergeaste y producción sigue con el código viejo | Auto-Deploy apagado, o estás mirando una rama que Render no despliega | Ver el commit del último deploy en **Events**; si es viejo, **Manual Deploy** |
+| El `uptimeSeconds` de `/health` es bajo y creés que se desplegó | En el plan gratuito un uptime bajo significa que el servicio **se despertó**, no que se desplegó | Verificar por **comportamiento**, no por uptime |
 | El login con Google falla y vuelve a `/login?ssoError=...` | La URI de redirección no coincide | Paso 7 |
 | El login con Google devuelve `500 Error interno del servidor` | Casi siempre las claves RSA quedaron mal copiadas | `node scripts/check-keys.js` (ver abajo) |
 
