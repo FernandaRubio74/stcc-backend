@@ -118,13 +118,47 @@ describe('generateApiSpec', () => {
     expect(draft.endpoints).toHaveLength(2);
   });
 
-  test('propaga EndpointEntityMismatchError si la IA referencia una entidad que no existe en el modelo aprobado', async () => {
+  /**
+   * Cambio de comportamiento deliberado: antes se validaba ANTES de
+   * persistir y se tiraba, asi que un solo endpoint mal referenciado
+   * descartaba la generacion completa. El usuario pedia un ajuste, recibia
+   * un 502 y se quedaba sin ver que habia cambiado, teniendo que regenerar
+   * y pagar otra llamada a la IA.
+   *
+   * Ahora el borrador SE GUARDA con los problemas adjuntos, y la coherencia
+   * se exige al aprobar.
+   */
+  test('NO descarta la generacion si la IA referencia una entidad inexistente: guarda y avisa', async () => {
     const { owner, project } = await crearProyectoConModeloAprobado();
     const endpointInvalido = [{ ...VALID_ENDPOINTS[0], resourceEntity: 'Invoice' }];
 
-    await expect(
-      apiSpecService.generateApiSpec(project.id, owner.id, { ai: fakeAi(endpointInvalido) })
-    ).rejects.toThrow(EndpointEntityMismatchError);
+    const draft = await apiSpecService.generateApiSpec(project.id, owner.id, { ai: fakeAi(endpointInvalido) });
+
+    expect(draft.status).toBe('DRAFT');
+    expect(draft.endpoints).toHaveLength(1);
+    expect(draft.coherenceIssues.endpointMismatches).toEqual([
+      { method: endpointInvalido[0].method, path: endpointInvalido[0].path, resourceEntity: 'Invoice' },
+    ]);
+  });
+
+  test('coherenceIssues es null cuando todo referencia entidades que existen', async () => {
+    const { owner, project } = await crearProyectoConModeloAprobado();
+
+    const draft = await apiSpecService.generateApiSpec(project.id, owner.id, { ai: fakeAi(VALID_ENDPOINTS) });
+
+    expect(draft.coherenceIssues).toBeNull();
+  });
+
+  // La invariante que importa: lo que consumen las etapas siguientes son las
+  // versiones APROBADAS, y aprobar si valida.
+  test('aprobar SI falla si el borrador quedo incoherente', async () => {
+    const { owner, project } = await crearProyectoConModeloAprobado();
+    const endpointInvalido = [{ ...VALID_ENDPOINTS[0], resourceEntity: 'Invoice' }];
+    await apiSpecService.generateApiSpec(project.id, owner.id, { ai: fakeAi(endpointInvalido) });
+
+    await expect(apiSpecService.approveVersion(project.id, owner.id)).rejects.toThrow(
+      EndpointEntityMismatchError
+    );
   });
 
   test('propaga AiResponseValidationError si la IA devuelve una estructura invalida', async () => {
@@ -163,13 +197,15 @@ describe('updateEndpoints - trazabilidad de autoria y coherencia', () => {
     expect(state.approved.status).toBe('APPROVED');
   });
 
-  test('rechaza una edicion manual que referencia una entidad que no existe en el modelo aprobado', async () => {
+  test('una edicion manual incoherente tambien se guarda con avisos, en vez de perderse', async () => {
     const { owner, project } = await crearProyectoConModeloAprobado();
-    const endpointInvalido = [{ ...VALID_ENDPOINTS[0], resourceEntity: 'Invoice' }];
+    await apiSpecService.generateApiSpec(project.id, owner.id, { ai: fakeAi(VALID_ENDPOINTS) });
+    const editado = [{ ...VALID_ENDPOINTS[0], resourceEntity: 'Invoice' }];
 
-    await expect(apiSpecService.updateEndpoints(project.id, owner.id, endpointInvalido)).rejects.toThrow(
-      EndpointEntityMismatchError
-    );
+    const draft = await apiSpecService.updateEndpoints(project.id, owner.id, editado);
+
+    expect(draft.endpoints[0].resourceEntity).toBe('Invoice');
+    expect(draft.coherenceIssues.endpointMismatches).toHaveLength(1);
   });
 });
 

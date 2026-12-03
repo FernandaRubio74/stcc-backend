@@ -103,7 +103,7 @@ describe('POST /projects/:projectId/api-spec/generate', () => {
     expect(res.body.endpoints).toEqual(VALID_ENDPOINTS);
   });
 
-  test('responde 502 si la IA devuelve un endpoint que referencia una entidad inexistente', async () => {
+  test('guarda el borrador con avisos si la IA referencia una entidad inexistente, en vez de descartarlo', async () => {
     const owner = await crearUsuario('owner2b@ideator.com');
     const project = await crearProyecto(tokenDe(owner.id));
     await prisma.dataModelVersion.create({
@@ -125,7 +125,9 @@ describe('POST /projects/:projectId/api-spec/generate', () => {
       .post(`/projects/${project.id}/api-spec/generate`)
       .set('Authorization', `Bearer ${tokenDe(owner.id)}`);
 
-    expect(res.status).toBe(502);
+    // Ya no se descarta la generacion: se guarda con los avisos adjuntos.
+    expect(res.status).toBe(201);
+    expect(res.body.coherenceIssues.endpointMismatches).toHaveLength(1);
   });
 });
 
@@ -244,7 +246,7 @@ describe('PATCH /projects/:projectId/api-spec/endpoints', () => {
     expect(res.status).toBe(400);
   });
 
-  test('responde 409 si el endpoint editado referencia una entidad que no existe en el modelo aprobado', async () => {
+  test('la edicion manual incoherente se guarda con avisos', async () => {
     const { owner, project } = await crearProyectoConModeloAprobado('owner5b@ideator.com');
 
     const res = await request(app)
@@ -252,7 +254,8 @@ describe('PATCH /projects/:projectId/api-spec/endpoints', () => {
       .set('Authorization', `Bearer ${tokenDe(owner.id)}`)
       .send({ endpoints: [{ ...VALID_ENDPOINTS[0], resourceEntity: 'Invoice' }] });
 
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(200);
+    expect(res.body.coherenceIssues).not.toBeNull();
   });
 });
 
@@ -276,6 +279,20 @@ describe('POST /projects/:projectId/api-spec/approve', () => {
   test('el owner aprueba el DRAFT vigente', async () => {
     const owner = await crearUsuario('owner7@ideator.com');
     const project = await crearProyecto(tokenDe(owner.id));
+    // Hace falta el modelo de datos aprobado: aprobar revalida la coherencia
+    // contra el modelo VIGENTE. En el flujo real siempre existe, porque es
+    // requisito para generar la especificacion.
+    await prisma.dataModelVersion.create({
+      data: {
+        projectId: project.id,
+        versionNumber: 1,
+        status: 'APPROVED',
+        entities: VALID_ENTITIES,
+        createdById: owner.id,
+        approvedById: owner.id,
+        approvedAt: new Date(),
+      },
+    });
     await prisma.apiSpecVersion.create({
       data: { projectId: project.id, versionNumber: 1, endpoints: VALID_ENDPOINTS, createdById: owner.id },
     });

@@ -14,7 +14,7 @@ const defaultAiService = require('../ai/ai.service');
 const dataModelService = require('../data-model/data-model.service');
 const { aiApiSpecResponseSchema, endpointsSchema } = require('./endpoint.schema');
 const { API_SPEC_SYSTEM_PROMPT, buildApiSpecUserContent } = require('./prompts');
-const { validateEndpointsAgainstDataModel } = require('./coherence');
+const { findEndpointMismatches, assertEndpointsCoherentOrThrow } = require('./coherence');
 const { buildRefineUserContent } = require('../ai/refinePrompt');
 const { DraftNotFoundError, NoCurrentContentError } = require('./api-spec.errors');
 
@@ -79,6 +79,25 @@ async function persistDraft(prismaClient, projectId, userId, endpoints) {
 }
 
 /** T-023.1-3 - Genera (o regenera, si ya hay un DRAFT) la spec con la IA a partir del modelo de datos aprobado. */
+/**
+ * Guarda el borrador y le adjunta los problemas de coherencia encontrados,
+ * en vez de descartarlo.
+ *
+ * Mismo patron que testing/persistDraftWithCoverage. Antes se validaba
+ * ANTES de persistir y se tiraba, asi que un solo endpoint mal referenciado
+ * descartaba la generacion completa: el usuario pedia un ajuste, recibia un
+ * 502 y se quedaba con el borrador anterior, sin forma de ver que habia
+ * cambiado ni como arreglarlo salvo regenerar y pagar otra llamada a la IA.
+ *
+ * `coherenceIssues` es ADITIVO: null cuando esta todo bien, asi que ningun
+ * cliente viejo se rompe.
+ */
+async function persistDraftWithCoherence(prismaClient, projectId, userId, endpoints, entities) {
+  const draft = await persistDraft(prismaClient, projectId, userId, endpoints);
+  const mismatches = findEndpointMismatches(endpoints, entities);
+  return { ...draft, coherenceIssues: mismatches.length > 0 ? { endpointMismatches: mismatches } : null };
+}
+
 async function generateApiSpec(projectId, userId, deps = {}) {
   const prismaClient = deps.prisma || defaultPrisma;
   const ai = deps.ai || defaultAiService;
@@ -92,8 +111,7 @@ async function generateApiSpec(projectId, userId, deps = {}) {
     maxOutputTokens: 16384,
   });
 
-  validateEndpointsAgainstDataModel(endpoints, dataModel.entities);
-  return persistDraft(prismaClient, projectId, userId, endpoints);
+  return persistDraftWithCoherence(prismaClient, projectId, userId, endpoints, dataModel.entities);
 }
 
 /** "Ajustar con IA" (chatbot transversal) - ver data-model.service.js:refineDataModel para el mismo patron. */
@@ -121,8 +139,7 @@ async function refineApiSpec(projectId, userId, instruction, deps = {}) {
     maxOutputTokens: 16384,
   });
 
-  validateEndpointsAgainstDataModel(endpoints, dataModel.entities);
-  return persistDraft(prismaClient, projectId, userId, endpoints);
+  return persistDraftWithCoherence(prismaClient, projectId, userId, endpoints, dataModel.entities);
 }
 
 /** T-024.1 - Edicion manual del DRAFT, revalidada contra el modelo de datos aprobado vigente. */
@@ -131,9 +148,10 @@ async function updateEndpoints(projectId, userId, endpoints, deps = {}) {
   const parsed = endpointsSchema.parse(endpoints);
 
   const dataModel = await dataModelService.getApprovedVersionOrThrow(projectId, deps);
-  validateEndpointsAgainstDataModel(parsed, dataModel.entities);
 
-  return persistDraft(prismaClient, projectId, userId, parsed);
+  // La edicion manual tambien guarda con avisos: permite dejar un trabajo a
+  // medias sin perderlo, igual que la generacion.
+  return persistDraftWithCoherence(prismaClient, projectId, userId, parsed, dataModel.entities);
 }
 
 /** T-024.2 - Aprueba el DRAFT vigente: queda inmutable. */
@@ -144,6 +162,17 @@ async function approveVersion(projectId, userId, deps = {}) {
   if (!latest || latest.status !== 'DRAFT') {
     throw new DraftNotFoundError('No hay una version en edicion para aprobar');
   }
+
+  // La coherencia se exige AL APROBAR, no al generar. Un borrador puede
+  // quedar con avisos (ver persistDraftWithCoherence) para no perder el
+  // trabajo, pero lo que consumen las etapas siguientes son las versiones
+  // APROBADAS: aca la invariante no se negocia.
+  //
+  // Se revalida contra el modelo de datos VIGENTE, no contra el que habia
+  // al generar: si el modelo se re-aprobo en el medio, un borrador que era
+  // coherente puede haber dejado de serlo.
+  const dataModel = await dataModelService.getApprovedVersionOrThrow(projectId, deps);
+  assertEndpointsCoherentOrThrow(latest.endpoints, dataModel.entities);
 
   const approved = await prismaClient.apiSpecVersion.update({
     where: { id: latest.id },
