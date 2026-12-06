@@ -69,6 +69,17 @@ module.exports = {
     // y disparaba timeouts espurios en esas tareas.
     timeoutMs: Number(process.env.AI_TIMEOUT_MS) || 90000,
     maxRetries: Number(process.env.AI_MAX_RETRIES) || 1,
+    // Timeout de las generaciones PESADAS, que hoy es solo el mapa de
+    // pantallas. Medido en vivo contra Vertex el 2026-12-06 con el prompt
+    // real y un proyecto de 6 entidades / 18 endpoints / 8 funcionalidades:
+    // la llamada tardo 102 s y devolvio 9 pantallas, las 9 con maquetado
+    // valido. Con los 90 s de `timeoutMs` el primer intento se cortaba a
+    // mitad de camino y la etapa fallaba con AiTimeoutError.
+    //
+    // 180 s y UN SOLO intento (ver ai.service.js): el techo total sigue
+    // siendo 190 s, exactamente el mismo que con 90 s x 2 intentos, pero
+    // gastado en un intento que puede terminar en vez de dos que no.
+    timeoutLongTaskMs: Number(process.env.AI_TIMEOUT_LONG_TASK_MS) || 180000,
     // Migracion de proveedor (cuota de Azure del profesor agotada): Gemini
     // vive como modelo nativo del Google ADK (no necesita un adaptador de
     // BaseLlm como Azure). runAgentTurn.js elige automaticamente segun que

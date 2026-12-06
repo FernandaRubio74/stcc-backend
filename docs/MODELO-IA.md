@@ -239,6 +239,43 @@ GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/service-account.json
 `GEMINI_API_KEY` puede quedarse: Vertex tiene precedencia, asi que sirve de
 respaldo si algun dia se saca el project.
 
+## Timeouts: por que el mapa de pantallas tiene el suyo
+
+No todas las llamadas tardan parecido. Medido contra Vertex el **2026-12-06**
+con el prompt real y un proyecto de 6 entidades, 18 endpoints y 8
+funcionalidades en alcance (tres corridas):
+
+| Etapa | Tiempo | Salida |
+|---|---|---|
+| Modelo de datos | 16-29 s | 4-5 entidades |
+| Turno de wizard | 2-4 s | una respuesta |
+| **Mapa de pantallas** | **94-102 s** | 12-14 pantallas, todas con maquetado |
+
+El mapa de pantallas es un orden de magnitud mas lento porque cada pantalla
+trae su `layout` completo: bloques con filas de ejemplo, los seis textos de
+estado, acciones y anotaciones. Son ~13.000 tokens de salida contra ~1.500
+del modelo de datos.
+
+Con `AI_TIMEOUT_MS=90000` esa etapa **fallaba siempre**. Y fallaba dos veces:
+
+1. El primer intento se cortaba a los 90 s, a mitad de la generacion.
+2. `runAgentTurnWithRetries` trata `AiTimeoutError` como transitorio, asi que
+   reintentaba. El segundo intento necesitaba los mismos ~100 s y chocaba
+   contra el deadline global de 190 s.
+
+El reintento no solo no ayudaba: consumia exactamente el presupuesto que al
+primer intento le faltaba. **Reintentar un timeout cuyo motivo es "la tarea
+tarda mas que el reloj" no puede funcionar nunca.**
+
+Por eso existe `AI_TIMEOUT_LONG_TASK_MS` (180 s por defecto), y pasar un
+`timeoutMs` a `requestStructuredJson` implica ademas **un solo intento**. El
+techo total queda en 190 s: el mismo de antes, pero gastado en un intento que
+puede terminar en vez de dos que no.
+
+Si en el futuro otra etapa se vuelve igual de pesada, el arreglo es pasarle
+`timeoutMs: env.ai.timeoutLongTaskMs`, no subir `AI_TIMEOUT_MS` global: eso
+retrasaria la deteccion de fallas en las llamadas que hoy tardan 3 segundos.
+
 ## Como repetir la medicion
 
 Primero, que modelos existen hoy para una API key. Esta es la fuente

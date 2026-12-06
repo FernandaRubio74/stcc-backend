@@ -39,10 +39,26 @@ const aiTurnResponseSchema = z.object({
 });
 
 /**
- * @param {{systemPrompt: string, userContent: string, schema: import('zod').ZodType, maxOutputTokens?: number}} params
+ * Un `timeoutMs` propio implica ademas UN SOLO intento, y es a proposito.
+ *
+ * `runAgentTurnWithRetries` trata `AiTimeoutError` como transitorio y
+ * reintenta. Eso sirve cuando el proveedor se colgo, pero NO cuando la causa
+ * es que la tarea tarda mas que el reloj: ahi el segundo intento necesita
+ * exactamente el mismo tiempo que el primero, falla igual, y encima consume
+ * el presupuesto del deadline global que al primero le faltaba. Fue el caso
+ * de la generacion del mapa de pantallas: 102 s reales contra 90 s de
+ * timeout daban dos intentos cortados y un AiTimeoutError al usuario.
+ *
+ * Quien pasa un timeout largo esta diciendo "esta llamada tarda"; darle un
+ * intento entero es mas util que dos a medias.
+ *
+ * @param {{systemPrompt: string, userContent: string, schema: import('zod').ZodType, maxOutputTokens?: number, timeoutMs?: number}} params
  * @param {object} [deps] se reenvia tal cual a completeWithRetry (ver ai.client)
  */
-async function requestStructuredJson({ systemPrompt, userContent, schema, maxOutputTokens }, deps = {}) {
+async function requestStructuredJson(
+  { systemPrompt, userContent, schema, maxOutputTokens, timeoutMs },
+  deps = {}
+) {
   const raw = await runAgentTurn(
     {
       name: 'genial-structured-task-agent',
@@ -52,7 +68,9 @@ async function requestStructuredJson({ systemPrompt, userContent, schema, maxOut
       model: MODELO_TAREA(),
       thinkingLevel: NIVEL_TAREA(),
     },
-    deps
+    // `deps` va al final para que un test pueda seguir pisando cualquiera de
+    // los dos valores.
+    timeoutMs ? { timeoutMs, agentMaxRetries: 0, ...deps } : deps
   );
 
   let parsed;
