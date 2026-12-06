@@ -58,20 +58,28 @@ const aiScreenMapResponseSchema = z.object({
 /**
  * Variante tolerante para la respuesta de la IA en GENERACION.
  *
- * Diferencia con `aiScreenMapResponseSchema`: aca `layout` pasa sin validar
- * (`z.unknown()`), y se valida despues pantalla por pantalla en
- * layoutRecovery.js. El motivo es el blast radius: `layout` es la parte mas
- * grande y compleja de la respuesta, y validarlo junto con el resto hace que
- * un error de maquetado en UNA pantalla tire abajo el parse de toda la
- * respuesta - el usuario perderia el mapa completo (pantallas, navegacion y
- * referencias) por un detalle cosmetico.
+ * Solo valida la FORMA EXTERNA: que venga un objeto con un array `screens`
+ * no vacio y un array `navigation`. Cada pantalla y cada arista se validan
+ * individualmente en layoutRecovery.js (`sanitizeScreens`,
+ * `sanitizeNavigation`, `sanitizeScreensLayout`).
  *
- * El mapa en si se sigue validando estricto, que es donde un error importa
- * de verdad porque es el contrato que consumen las etapas siguientes.
+ * El motivo es el blast radius. Validar el array entero con
+ * `z.array(screenSchema)` es todo-o-nada: una sola pantalla con un
+ * `visibleToRoles` fuera de vocabulario, o con `mainElements` vacio, hacia
+ * fallar el parse de las 14 y el usuario perdia la generacion completa -
+ * despues de esperar ~100 segundos y pagar la llamada.
+ *
+ * Esto NO afloja el contrato que consumen las etapas siguientes: lo que se
+ * guarda sigue pasando por `screenSchema` pantalla por pantalla, y lo que no
+ * pasa se descarta y se le avisa al usuario. Lo unico que cambia es el
+ * alcance del dano: una pantalla, no el mapa.
+ *
+ * `aiScreenMapResponseSchema` sigue siendo el estricto, y es el que valida
+ * lo que entra por la edicion manual del usuario.
  */
 const aiScreenMapGenerationSchema = z.object({
-  screens: z.array(screenSchema.omit({ layout: true }).extend({ layout: z.unknown().optional() })).min(1),
-  navigation: navigationSchema,
+  screens: z.array(z.unknown()).min(1),
+  navigation: z.array(z.unknown()).default([]),
 });
 
 module.exports = {

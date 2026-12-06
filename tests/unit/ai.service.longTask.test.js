@@ -73,3 +73,33 @@ describe('el techo total no empeora', () => {
     expect(ahora).toBe(antes);
   });
 });
+
+describe('AiResponseValidationError de schema', () => {
+  test('lleva la ruta del campo que incumplio, no solo "no cumple el contrato"', async () => {
+    // Lo que se devuelve no cumple `schema`: falta `ok`.
+    runAgentTurn.mockResolvedValue(JSON.stringify({ otraCosa: 1 }));
+
+    const err = await requestStructuredJson({ systemPrompt: 's', userContent: 'u', schema }).catch((e) => e);
+
+    expect(err.name).toBe('AiResponseValidationError');
+    expect(err.issues).toEqual([expect.objectContaining({ path: 'ok' })]);
+  });
+
+  test('no guarda la respuesta recibida, solo la ruta y el mensaje', async () => {
+    runAgentTurn.mockResolvedValue(JSON.stringify({ ok: 'secreto-que-no-debe-loguearse' }));
+
+    const err = await requestStructuredJson({ systemPrompt: 's', userContent: 'u', schema }).catch((e) => e);
+
+    expect(JSON.stringify(err.issues)).not.toContain('secreto-que-no-debe-loguearse');
+    expect(Object.keys(err.issues[0]).sort()).toEqual(['code', 'message', 'path']);
+  });
+
+  test('un JSON que no parsea no trae issues (no es un fallo de schema)', async () => {
+    runAgentTurn.mockResolvedValue('no soy json');
+
+    const err = await requestStructuredJson({ systemPrompt: 's', userContent: 'u', schema }).catch((e) => e);
+
+    expect(err.name).toBe('AiResponseValidationError');
+    expect(err.issues).toBeUndefined();
+  });
+});

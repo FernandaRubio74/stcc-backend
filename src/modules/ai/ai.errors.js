@@ -13,10 +13,22 @@ class AiProviderError extends Error {
   }
 }
 
+/**
+ * `options.issues` son los problemas de zod, en forma reducida
+ * (`{ path, code, message }`), para que el log diga QUE campo de la
+ * respuesta incumplio el contrato.
+ *
+ * Sin esto el log decia solo "La respuesta de la IA no cumple el contrato
+ * esperado para esta tarea", que en una respuesta de 14 pantallas con
+ * maquetado no alcanza para saber donde mirar: hubo que reproducir la falla
+ * a mano para averiguarlo. Se guarda la RUTA del campo y el mensaje, nunca
+ * la respuesta entera.
+ */
 class AiResponseValidationError extends Error {
   constructor(message = 'La respuesta del proveedor de IA no es valida', options = {}) {
     super(message, options);
     this.name = 'AiResponseValidationError';
+    this.issues = options.issues;
   }
 }
 

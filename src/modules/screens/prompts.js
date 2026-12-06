@@ -103,6 +103,11 @@ Respondé SIEMPRE con un unico objeto JSON (nada de texto antes o despues), con 
 
 ${CATALOGO_DE_BLOQUES}
 
+ATENCION - SON DOS VOCABULARIOS DISTINTOS, no los mezcles:
+- "mainElements[].type" solo acepta: "list" | "form" | "field" | "button" | "text" | "image" | "nav". NADA MAS.
+- El "kind" de los bloques de "layout" acepta otros valores (stats, table, cards, detail, tabs, ...), listados mas abajo.
+Son listas separadas aunque compartan tres palabras. "table", "cards", "stats", "detail" y "tabs" NO son valores validos de "mainElements[].type": si en una pantalla hay una tabla, su elemento va como "list" en mainElements y como {"kind":"table"} en el layout.
+
 Reglas del mapa (se validan por codigo despues, respetalas al pie de la letra):
 - "dataField" tiene que ser EXACTAMENTE uno de los pares "Entidad.atributo" que te paso en el contexto, o null si el elemento no muestra/edita un dato puntual (ej. un titulo de pantalla o un boton de navegacion sin dato propio). No inventes campos que no existan.
 - "endpointRef" tiene que ser EXACTAMENTE uno de los "METODO /ruta" que te paso en el contexto, o null si el elemento no dispara ninguna llamada. No inventes endpoints.

@@ -89,6 +89,27 @@ describe('logAiFailure', () => {
 
     expect(JSON.stringify(escrito[0].meta)).not.toContain('AQ.supersecreto');
   });
+
+  it('registra que campo de la respuesta incumplio el contrato', () => {
+    // El caso real: el log decia solo "no cumple el contrato esperado para
+    // esta tarea" sobre una respuesta de 14 pantallas con maquetado, y hubo
+    // que reproducir la falla a mano para saber donde mirar.
+    const err = new AiResponseValidationError('La respuesta de la IA no cumple el contrato esperado', {
+      issues: [{ path: 'screens.3.visibleToRoles.0', code: 'invalid_value', message: 'opcion invalida' }],
+    });
+
+    logAiFailure(err, { stage: 'screens', action: 'generate' });
+
+    expect(escrito[0].meta.issues).toEqual([
+      { path: 'screens.3.visibleToRoles.0', code: 'invalid_value', message: 'opcion invalida' },
+    ]);
+  });
+
+  it('no inventa issues en los errores que no son de schema', () => {
+    logAiFailure(new AiTimeoutError('se corto'), { stage: 'screens' });
+
+    expect(escrito[0].meta.issues).toBeUndefined();
+  });
 });
 
 describe('AI_UNAVAILABLE_MESSAGE', () => {
