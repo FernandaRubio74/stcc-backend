@@ -239,42 +239,64 @@ GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/service-account.json
 `GEMINI_API_KEY` puede quedarse: Vertex tiene precedencia, asi que sirve de
 respaldo si algun dia se saca el project.
 
-## Timeouts: por que el mapa de pantallas tiene el suyo
+## Timeouts: por que GENERAR tiene su propio reloj
 
-No todas las llamadas tardan parecido. Medido contra Vertex el **2026-12-06**
-con el prompt real y un proyecto de 6 entidades, 18 endpoints y 8
-funcionalidades en alcance (tres corridas):
+No todas las llamadas tardan parecido, y lo que decide no es el promedio sino
+la **varianza**. Medido contra Vertex el **2026-12-06**, siempre el mismo
+proyecto (7 entidades, 21 endpoints, 9 pantallas) y el mismo prompt:
 
-| Etapa | Tiempo | Salida |
+| Etapa | Tiempos medidos | Salida |
 |---|---|---|
-| Modelo de datos | 16-29 s | 4-5 entidades |
 | Turno de wizard | 2-4 s | una respuesta |
-| **Mapa de pantallas** | **94-102 s** | 12-14 pantallas, todas con maquetado |
+| `architecture` | 7 s | ~180 tokens |
+| `api-spec` | 34 s | ~6.100 tokens |
+| `data-model` | 41 s | ~3.500 tokens |
+| `testing` | **47 / 51 / 52 / 83 s** | ~6.100-6.500 tokens |
+| `screens` | **72 / 94 / 99 / 102 / 104 / 120 / 120 s** | ~11.600 tokens |
 
-El mapa de pantallas es un orden de magnitud mas lento porque cada pantalla
-trae su `layout` completo: bloques con filas de ejemplo, los seis textos de
-estado, acciones y anotaciones. Son ~13.000 tokens de salida contra ~1.500
-del modelo de datos.
+Dos lecturas importantes:
 
-Con `AI_TIMEOUT_MS=90000` esa etapa **fallaba siempre**. Y fallaba dos veces:
+1. **La varianza es del orden del margen.** `testing` varia 1,8x sobre
+   entrada identica y su pico queda a 7 s de los 90 s de `AI_TIMEOUT_MS`.
+   Un proyecto un poco mas grande cruza el borde, y la etapa falla **a
+   veces** - el sintoma mas caro de diagnosticar.
+2. **Los tokens de salida son estables** (37-40% del tope en `testing` en las
+   cuatro corridas). La varianza esta en la velocidad de generacion, no en el
+   tamanio de la respuesta. Por eso el arreglo es el timeout y **no**
+   `maxOutputTokens`: subir el tope no habria cambiado nada.
 
-1. El primer intento se cortaba a los 90 s, a mitad de la generacion.
-2. `runAgentTurnWithRetries` trata `AiTimeoutError` como transitorio, asi que
-   reintentaba. El segundo intento necesitaba los mismos ~100 s y chocaba
-   contra el deadline global de 190 s.
+De ahi la decision: **no hay "etapas pesadas"**. La linea entre pesada y
+liviana se mueve con cada prompt que crece y con cada proyecto mas grande,
+asi que no se dibuja. `AI_TIMEOUT_GENERATION_MS` (180 s) aplica a TODA
+generacion de artefacto - es el default de `requestStructuredJson` - y
+`AI_TIMEOUT_MS` (90 s) queda para el chat del wizard, que mide 2-4 s y donde
+fallar rapido si es lo correcto.
 
-El reintento no solo no ayudaba: consumia exactamente el presupuesto que al
-primer intento le faltaba. **Reintentar un timeout cuyo motivo es "la tarea
-tarda mas que el reloj" no puede funcionar nunca.**
+### El reintento condenado
 
-Por eso existe `AI_TIMEOUT_LONG_TASK_MS` (180 s por defecto), y pasar un
-`timeoutMs` a `requestStructuredJson` implica ademas **un solo intento**. El
-techo total queda en 190 s: el mismo de antes, pero gastado en un intento que
-puede terminar en vez de dos que no.
+Subir el timeout no alcanza, y esto costo dos arreglos encontrar.
 
-Si en el futuro otra etapa se vuelve igual de pesada, el arreglo es pasarle
-`timeoutMs: env.ai.timeoutLongTaskMs`, no subir `AI_TIMEOUT_MS` global: eso
-retrasaria la deteccion de fallas en las llamadas que hoy tardan 3 segundos.
+`runAgentTurnWithRetries` trata `AiTimeoutError` como transitorio y reintenta.
+Cuando la causa del timeout es que la tarea tarda mas que el reloj, el segundo
+intento necesita exactamente el mismo tiempo que el primero, falla igual, y
+encima consume el presupuesto del deadline global que al primero le faltaba.
+**Reintentar un timeout causado por "la tarea tarda mas que el reloj" no puede
+funcionar nunca.**
+
+El primer arreglo lo resolvio con `agentMaxRetries: 0`. Evitaba el reintento
+condenado, pero mataba tambien el que si sirve: Gemini devuelve `503 "high
+demand"` en segundos y el segundo intento lo resuelve solo (esta documentado
+en `runAgentTurn.js` como algo visto en pruebas reales).
+
+La distincion correcta no es "reintentar o no", sino **cuanto presupuesto
+queda**. Se consigue acotando el reloj global a un intento entero mas 20 s:
+
+| Si el primer intento... | Que pasa |
+|---|---|
+| falla rapido (503 en segundos) | el reintento tiene ~198 s por delante y puede terminar |
+| se come el timeout entero | el reloj corta a los 20 s, sin regalar un intento condenado |
+
+Techo total: **200 s**, contra los 190 s que ya habia con 90 s x 2 intentos.
 
 ## La trampa de los dos vocabularios
 
