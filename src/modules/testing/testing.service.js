@@ -178,6 +178,32 @@ async function persistDraftWithCoverage(prismaClient, projectId, userId, content
   return { ...draft, coverageGaps: hasCoverageGaps(gaps) ? gaps : null };
 }
 
+/**
+ * maxOutputTokens del plan de pruebas.
+ *
+ * Subio de 16384 a 32768 porque el tope viejo quedaba JUSTO sobre el borde.
+ * Medido contra Vertex el 2026-12-06 con un proyecto de 14 entidades, 51
+ * endpoints, 13 pantallas y 108 reglas de negocio derivadas - cuatro
+ * corridas:
+ *
+ *   161 s -> 21.061 tokens  (128% del tope viejo)
+ *   132 s -> 17.172 tokens  (105%)
+ *   123 s -> 16.050 tokens  ( 98%)
+ *   121 s -> 15.956 tokens  ( 97%)
+ *
+ * Entre el 97% y el 128%: a veces entraba raspando y a veces se truncaba, y
+ * una respuesta truncada no parsea, asi que el sintoma era un fallo
+ * INTERMITENTE que parecia aleatorio.
+ *
+ * Esta es la salida mas grande de todas las etapas, y el motor son las
+ * reglas: el prompt pide un caso de aceptacion y una fila de trazabilidad
+ * por cada una, y `deriveBusinessRules` genera una regla por clave foranea,
+ * por indice unico y por endpoint restringido por rol. Con 51 endpoints eso
+ * son 108 reglas. Ver docs/MODELO-IA.md: 51 de esas 108 son redundantes con
+ * `endpointCases.unauthorized`, y colapsarlas bajaria la salida a la mitad.
+ */
+const MAX_OUTPUT_TOKENS_PLAN = 32768;
+
 async function generateTestPlan(projectId, userId, deps = {}) {
   const prismaClient = deps.prisma || defaultPrisma;
   const ai = deps.ai || defaultAiService;
@@ -189,7 +215,7 @@ async function generateTestPlan(projectId, userId, deps = {}) {
     systemPrompt: TESTING_SYSTEM_PROMPT,
     userContent: buildTestingUserContent(context),
     schema: aiTestPlanResponseSchema,
-    maxOutputTokens: 16384,
+    maxOutputTokens: MAX_OUTPUT_TOKENS_PLAN,
   });
 
   return persistDraftWithCoverage(prismaClient, projectId, userId, testPlan, context);
@@ -215,7 +241,7 @@ async function refineTestPlan(projectId, userId, instruction, deps = {}) {
     systemPrompt: TESTING_SYSTEM_PROMPT,
     userContent: buildRefineUserContent(buildTestingUserContent(context), current.content, instruction),
     schema: aiTestPlanResponseSchema,
-    maxOutputTokens: 16384,
+    maxOutputTokens: MAX_OUTPUT_TOKENS_PLAN,
   });
 
   return persistDraftWithCoverage(prismaClient, projectId, userId, testPlan, context);

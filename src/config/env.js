@@ -83,18 +83,28 @@ module.exports = {
     //   testing         47 / 51 / 52 / 83 s       (~6.100-6.500 tokens)
     //   screens         72 / 94 / 99 / 102 / 104 / 120 / 120 s  (~11.600 tokens)
     //
-    // Testing varia 1,8x sobre entrada identica y su pico queda a 7 s de los
-    // 90 s. Los tokens de salida, en cambio, son estables: la varianza esta
-    // en la velocidad de generacion, no en el tamanio de la respuesta. Asi
-    // que la linea entre "pesada" y "liviana" no se puede dibujar - se mueve
-    // con cada prompt que crece y con cada proyecto mas grande, y la etapa
-    // falla de forma intermitente.
+    // Testing varia 1,8x sobre entrada identica. La linea entre "pesada" y
+    // "liviana" no se puede dibujar: se mueve con cada prompt que crece y
+    // con cada proyecto mas grande, y la etapa falla de forma intermitente.
     //
-    // El techo total queda en 200 s (ver HARD_DEADLINE_EXTRA_MS en
-    // ai.service.js) contra los 190 s que ya habia con 90 s x 2 intentos:
-    // 10 s peor en el caso de un proveedor colgado, a cambio de que ninguna
-    // etapa pierda una generacion de minuto y medio por falta de reloj.
-    timeoutGenerationMs: Number(process.env.AI_TIMEOUT_GENERATION_MS) || 180000,
+    // 180 s no alcanzaron. Lo que faltaba en esa primera medicion eran las
+    // REGLAS DE NEGOCIO: el sintetico tenia entidades sin claves foraneas ni
+    // indices y endpoints sin `responses`, asi que `deriveBusinessRules`
+    // devolvia 28 reglas donde un proyecto real tiene 108. Y el prompt de
+    // pruebas pide un caso de aceptacion y una fila de trazabilidad por
+    // regla. Repetida la medicion con reglas realistas (14 entidades, 51
+    // endpoints, 13 pantallas, 108 reglas), cuatro corridas:
+    //
+    //   testing (real)  121 / 123 / 132 / 161 s   (~16.000-21.000 tokens)
+    //
+    // 161 s contra 180 s es 12% de margen, menos que la varianza medida de
+    // la propia etapa. De ahi los 300 s: techo total 320 s.
+    //
+    // El numero correcto a futuro no es "mas reloj" sino menos trabajo: 51
+    // de las 108 reglas son la misma restriccion de rol repetida por
+    // endpoint, y ya estan cubiertas por `endpointCases.unauthorized`. Ver
+    // docs/MODELO-IA.md.
+    timeoutGenerationMs: Number(process.env.AI_TIMEOUT_GENERATION_MS) || 300000,
     // Migracion de proveedor (cuota de Azure del profesor agotada): Gemini
     // vive como modelo nativo del Google ADK (no necesita un adaptador de
     // BaseLlm como Azure). runAgentTurn.js elige automaticamente segun que
