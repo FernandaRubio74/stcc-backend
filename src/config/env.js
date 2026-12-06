@@ -69,17 +69,32 @@ module.exports = {
     // y disparaba timeouts espurios en esas tareas.
     timeoutMs: Number(process.env.AI_TIMEOUT_MS) || 90000,
     maxRetries: Number(process.env.AI_MAX_RETRIES) || 1,
-    // Timeout de las generaciones PESADAS, que hoy es solo el mapa de
-    // pantallas. Medido en vivo contra Vertex el 2026-12-06 con el prompt
-    // real y un proyecto de 6 entidades / 18 endpoints / 8 funcionalidades:
-    // la llamada tardo 102 s y devolvio 9 pantallas, las 9 con maquetado
-    // valido. Con los 90 s de `timeoutMs` el primer intento se cortaba a
-    // mitad de camino y la etapa fallaba con AiTimeoutError.
+    // Timeout de GENERAR UN ARTEFACTO (requestStructuredJson). El de arriba
+    // queda para el chat del wizard, que mide 2-4 s.
     //
-    // 180 s y UN SOLO intento (ver ai.service.js): el techo total sigue
-    // siendo 190 s, exactamente el mismo que con 90 s x 2 intentos, pero
-    // gastado en un intento que puede terminar en vez de dos que no.
-    timeoutLongTaskMs: Number(process.env.AI_TIMEOUT_LONG_TASK_MS) || 180000,
+    // No es "para las etapas pesadas": es para todas, y el motivo es la
+    // VARIANZA, no el promedio. Medido en vivo contra Vertex el 2026-12-06,
+    // mismo proyecto (7 entidades / 21 endpoints / 9 pantallas) y mismo
+    // prompt en cada corrida:
+    //
+    //   architecture     7 s                      (~180 tokens)
+    //   api-spec        34 s                      (~6.100 tokens)
+    //   data-model      41 s                      (~3.500 tokens)
+    //   testing         47 / 51 / 52 / 83 s       (~6.100-6.500 tokens)
+    //   screens         72 / 94 / 99 / 102 / 104 / 120 / 120 s  (~11.600 tokens)
+    //
+    // Testing varia 1,8x sobre entrada identica y su pico queda a 7 s de los
+    // 90 s. Los tokens de salida, en cambio, son estables: la varianza esta
+    // en la velocidad de generacion, no en el tamanio de la respuesta. Asi
+    // que la linea entre "pesada" y "liviana" no se puede dibujar - se mueve
+    // con cada prompt que crece y con cada proyecto mas grande, y la etapa
+    // falla de forma intermitente.
+    //
+    // El techo total queda en 200 s (ver HARD_DEADLINE_EXTRA_MS en
+    // ai.service.js) contra los 190 s que ya habia con 90 s x 2 intentos:
+    // 10 s peor en el caso de un proveedor colgado, a cambio de que ninguna
+    // etapa pierda una generacion de minuto y medio por falta de reloj.
+    timeoutGenerationMs: Number(process.env.AI_TIMEOUT_GENERATION_MS) || 180000,
     // Migracion de proveedor (cuota de Azure del profesor agotada): Gemini
     // vive como modelo nativo del Google ADK (no necesita un adaptador de
     // BaseLlm como Azure). runAgentTurn.js elige automaticamente segun que

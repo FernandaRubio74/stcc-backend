@@ -25,7 +25,6 @@ const {
   bestOf,
 } = require('./layoutRecovery');
 const { logger } = require('../../common/utils/logger');
-const env = require('../../config/env');
 const { buildRefineUserContent } = require('../ai/refinePrompt');
 const { AiResponseValidationError } = require('../ai/ai.errors');
 const {
@@ -213,10 +212,10 @@ async function requestScreenMapWithLayout(ai, { systemPrompt, userContent, conte
       userContent,
       schema: aiScreenMapGenerationSchema,
       maxOutputTokens: MAX_OUTPUT_TOKENS_MAPA,
-      // Esta es la generacion mas lenta de todas las etapas: cada pantalla
-      // trae su layout completo. Medida real: 102 s. Con el timeout por
-      // defecto de 90 s fallaba siempre (ver env.ai.timeoutLongTaskMs).
-      timeoutMs: env.ai.timeoutLongTaskMs,
+      // El timeout no se pasa: `requestStructuredJson` ya usa el de
+      // generacion (180 s) para toda la familia. Esta es la generacion mas
+      // lenta de todas - medida entre 72 s y 120 s - y era la que obligo a
+      // separar ese timeout del de 90 s del chat.
     });
 
     // Tres niveles de validacion tolerante, de lo grave a lo cosmetico:

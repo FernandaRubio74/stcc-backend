@@ -39,26 +39,52 @@ const aiTurnResponseSchema = z.object({
 });
 
 /**
- * Un `timeoutMs` propio implica ademas UN SOLO intento, y es a proposito.
+ * Cuanto se le permite al reloj global por encima de UN intento entero.
  *
- * `runAgentTurnWithRetries` trata `AiTimeoutError` como transitorio y
- * reintenta. Eso sirve cuando el proveedor se colgo, pero NO cuando la causa
- * es que la tarea tarda mas que el reloj: ahi el segundo intento necesita
- * exactamente el mismo tiempo que el primero, falla igual, y encima consume
- * el presupuesto del deadline global que al primero le faltaba. Fue el caso
- * de la generacion del mapa de pantallas: 102 s reales contra 90 s de
- * timeout daban dos intentos cortados y un AiTimeoutError al usuario.
+ * El numero sale de lo que tiene que poder pasar en cada caso:
  *
- * Quien pasa un timeout largo esta diciendo "esta llamada tarda"; darle un
- * intento entero es mas util que dos a medias.
+ * - Si el primer intento falla RAPIDO (el 503 "high demand" de Gemini, que
+ *   llega en segundos), el reintento tiene casi todo el presupuesto por
+ *   delante y puede terminar. Ese reintento vale y se conserva: esta
+ *   documentado en runAgentTurn.js como algo que pasa de verdad.
+ * - Si el primer intento se COME el timeout entero, no hay segundo intento
+ *   util: necesitaria el mismo tiempo que el primero. El reloj corta a los
+ *   20 s en vez de regalarle un intento completo y condenado.
+ *
+ * Es la correccion de como quedo esto en el fix del timeout de pantallas,
+ * donde se resolvio con `agentMaxRetries: 0`: eso evitaba el reintento
+ * condenado, pero tambien mataba el reintento que si servia.
+ */
+const HARD_DEADLINE_EXTRA_MS = 20000;
+
+/**
+ * TODA generacion de artefacto usa el timeout de generacion, no el de 90 s.
+ *
+ * No se decide por etapa a proposito. Medido contra Vertex el 2026-12-06
+ * (ver la tabla en config/env.js): la etapa de pruebas varia entre 47 s y
+ * 83 s sobre entrada IDENTICA, y la de pantallas entre 72 s y 120 s. La
+ * varianza del modelo es del orden del margen que dejaban los 90 s, asi que
+ * la linea entre "etapa pesada" y "etapa liviana" no se sostiene: se mueve
+ * con cada prompt que crece y con cada proyecto mas grande. El sintoma de
+ * ese borde es una etapa que falla a veces, que es lo peor de diagnosticar.
+ *
+ * El chat del wizard sigue con los 90 s (`requestStructuredTurn`), porque
+ * mide 2-4 s y ahi fallar rapido si es lo que corresponde.
+ *
+ * Y no alcanza con subir el timeout: `runAgentTurnWithRetries` trata
+ * `AiTimeoutError` como transitorio y reintenta, asi que tambien hay que
+ * acotar el reloj global (ver HARD_DEADLINE_EXTRA_MS).
  *
  * @param {{systemPrompt: string, userContent: string, schema: import('zod').ZodType, maxOutputTokens?: number, timeoutMs?: number}} params
+ *   `timeoutMs` solo para pisar el default en un caso puntual o en un test.
  * @param {object} [deps] se reenvia tal cual a completeWithRetry (ver ai.client)
  */
 async function requestStructuredJson(
   { systemPrompt, userContent, schema, maxOutputTokens, timeoutMs },
   deps = {}
 ) {
+  const efectivo = timeoutMs ?? env.ai.timeoutGenerationMs;
+
   const raw = await runAgentTurn(
     {
       name: 'genial-structured-task-agent',
@@ -70,7 +96,7 @@ async function requestStructuredJson(
     },
     // `deps` va al final para que un test pueda seguir pisando cualquiera de
     // los dos valores.
-    timeoutMs ? { timeoutMs, agentMaxRetries: 0, ...deps } : deps
+    { timeoutMs: efectivo, hardDeadlineMs: efectivo + HARD_DEADLINE_EXTRA_MS, ...deps }
   );
 
   let parsed;

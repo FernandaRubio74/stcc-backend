@@ -168,18 +168,19 @@ describe('generateScreenMap', () => {
     expect(draft.createdById).toBe(owner.id);
   });
 
-  test('pide la generacion con el timeout largo, no con el de 90 s por defecto', async () => {
-    // Medido contra Vertex el 2026-12-06: la generacion real tarda ~102 s.
-    // Con el timeout por defecto el primer intento se cortaba, el reintento
-    // necesitaba lo mismo y la etapa moria con AiTimeoutError.
+  test('pide el maximo de tokens grande y deja el timeout en el default de generacion', async () => {
+    // El timeout ya no se pasa por etapa: lo aplica requestStructuredJson a
+    // toda la familia (ver ai.service.js). Lo que si es propio de esta etapa
+    // es el maxOutputTokens, porque cada pantalla trae su layout completo.
     const { owner, project } = await crearProyectoConContextoAprobado();
     const ai = fakeAi(VALID_SCREENS);
 
     await screensService.generateScreenMap(project.id, owner.id, { ai });
 
     const [params] = ai.requestStructuredJson.mock.calls[0];
-    expect(params.timeoutMs).toBe(env.ai.timeoutLongTaskMs);
-    expect(params.timeoutMs).toBeGreaterThan(env.ai.timeoutMs);
+    expect(params.maxOutputTokens).toBeGreaterThan(16384);
+    expect(params.timeoutMs).toBeUndefined();
+    expect(env.ai.timeoutGenerationMs).toBeGreaterThan(env.ai.timeoutMs);
   });
 
   test('regenerar mientras sigue en DRAFT actualiza la misma version (no crea una nueva)', async () => {

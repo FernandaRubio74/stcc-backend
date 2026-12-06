@@ -18,6 +18,7 @@ jest.mock('../../src/modules/ai/adk/runAgentTurn', () => ({
 const { z } = require('zod');
 const { runAgentTurn } = require('../../src/modules/ai/adk/runAgentTurn');
 const { requestStructuredJson } = require('../../src/modules/ai/ai.service');
+const env = require('../../src/config/env');
 
 const schema = z.object({ ok: z.boolean() });
 
@@ -37,10 +38,20 @@ describe('requestStructuredJson con timeoutMs', () => {
     expect(depsDeLaLlamada()).toMatchObject({ timeoutMs: 180000 });
   });
 
-  test('fuerza un solo intento, para no gastar el presupuesto en un reintento condenado', async () => {
+  test('acota el reloj global a un intento entero mas un margen chico', async () => {
+    // Si el reloj global fuera timeoutMs * 2, un primer intento que se come
+    // el timeout entero se llevaria un segundo intento completo y condenado.
     await requestStructuredJson({ systemPrompt: 's', userContent: 'u', schema, timeoutMs: 180000 });
 
-    expect(depsDeLaLlamada()).toMatchObject({ agentMaxRetries: 0 });
+    expect(depsDeLaLlamada()).toMatchObject({ hardDeadlineMs: 200000 });
+  });
+
+  test('NO desactiva el reintento, para no perder el del 503 transitorio', async () => {
+    // El 503 "high demand" de Gemini llega en segundos: ahi el reintento
+    // tiene casi todo el presupuesto por delante y vale la pena.
+    await requestStructuredJson({ systemPrompt: 's', userContent: 'u', schema, timeoutMs: 180000 });
+
+    expect(depsDeLaLlamada().agentMaxRetries).toBeUndefined();
   });
 
   test('un dep explicito sigue pudiendo pisar los dos valores', async () => {
@@ -48,29 +59,32 @@ describe('requestStructuredJson con timeoutMs', () => {
     // sin efecto.
     await requestStructuredJson(
       { systemPrompt: 's', userContent: 'u', schema, timeoutMs: 180000 },
-      { timeoutMs: 50, agentMaxRetries: 3 }
+      { timeoutMs: 50, hardDeadlineMs: 60 }
     );
 
-    expect(depsDeLaLlamada()).toMatchObject({ timeoutMs: 50, agentMaxRetries: 3 });
+    expect(depsDeLaLlamada()).toMatchObject({ timeoutMs: 50, hardDeadlineMs: 60 });
   });
 
-  test('sin timeoutMs no cambia nada: ni timeout propio ni tope de reintentos', async () => {
+  test('sin timeoutMs usa el de generacion, no el de 90 s del chat', async () => {
+    // Es el corazon del cambio: ninguna etapa tiene que acordarse de pedir
+    // el timeout largo. Medido: testing varia 47-83 s y screens 72-120 s, y
+    // el borde de 90 s producia fallas intermitentes.
     await requestStructuredJson({ systemPrompt: 's', userContent: 'u', schema });
 
     const deps = depsDeLaLlamada();
-    expect(deps.timeoutMs).toBeUndefined();
-    expect(deps.agentMaxRetries).toBeUndefined();
+    expect(deps.timeoutMs).toBe(env.ai.timeoutGenerationMs);
+    expect(deps.timeoutMs).toBeGreaterThan(env.ai.timeoutMs);
+    expect(deps.hardDeadlineMs).toBe(env.ai.timeoutGenerationMs + 20000);
   });
 });
 
 describe('el techo total no empeora', () => {
-  test('180 s con un intento acota igual que 90 s con dos', () => {
-    // Formula de runAgentTurn: perAttempt * (maxRetries + 1) + 10 s.
-    const BUFFER = 10000;
-    const antes = 90000 * (1 + 1) + BUFFER;
-    const ahora = 180000 * (0 + 1) + BUFFER;
+  test('200 s de reloj global contra los 190 s que ya habia', () => {
+    // Formula de runAgentTurn cuando nadie pasa hardDeadlineMs:
+    // perAttempt * (maxRetries + 1) + 10 s.
+    const antes = 90000 * (1 + 1) + 10000;
 
-    expect(ahora).toBe(antes);
+    expect(200000 - antes).toBeLessThanOrEqual(10000);
   });
 });
 
