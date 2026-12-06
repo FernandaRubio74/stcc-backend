@@ -54,6 +54,10 @@ function logAiFailure(err, context = {}) {
     // codigo de error del proveedor): distingue un 429 de cuota de un 400 por
     // request mal formado.
     retryable: err?.retryable,
+    // `issues` solo lo trae AiResponseValidationError de un fallo de schema:
+    // dice QUE campo de la respuesta incumplio el contrato, que es lo unico
+    // que permite arreglarlo sin reproducir la falla a mano.
+    issues: err?.issues,
     cause: err?.cause ? scrub(err.cause.message ?? err.cause).slice(0, 500) : undefined,
   });
 }

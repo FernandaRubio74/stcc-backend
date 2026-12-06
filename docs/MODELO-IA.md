@@ -276,6 +276,43 @@ Si en el futuro otra etapa se vuelve igual de pesada, el arreglo es pasarle
 `timeoutMs: env.ai.timeoutLongTaskMs`, no subir `AI_TIMEOUT_MS` global: eso
 retrasaria la deteccion de fallas en las llamadas que hoy tardan 3 segundos.
 
+## La trampa de los dos vocabularios
+
+Si se agrega un vocabulario cerrado a un prompt que ya tiene otro, y comparten
+palabras, el modelo los mezcla. Medido, no supuesto.
+
+El prompt de pantallas pide dos cosas con listas cerradas distintas:
+
+| Campo | Valores |
+|---|---|
+| `mainElements[].type` | `list` `form` `field` `button` `text` `image` `nav` |
+| `kind` de bloque del `layout` | `stats` `table` `form` `cards` `list` `detail` `text` `tabs` |
+
+Comparten tres palabras (`list`, `form`, `text`). Eso le alcanza al modelo
+para leerlos como un vocabulario unico: medido contra Vertex el **2026-12-06**,
+en **4 de 6 generaciones** aparecio `table` o `detail` dentro de
+`mainElements[].type`, con 3 a 7 elementos afectados cada vez. Como el array
+de pantallas se validaba entero, eso costaba la generacion completa.
+
+El catalogo de bloques se agrego despues que `mainElements`, asi que la
+colision no existia antes: es una regresion introducida al subir la fidelidad
+del maquetado.
+
+Se arregla en dos capas, y hacen falta las dos:
+
+1. **El prompt** dice explicitamente que son dos listas separadas y que
+   `table`/`cards`/`stats`/`detail`/`tabs` no valen en `mainElements`. Bajo
+   la frecuencia a 1 de 4 corridas.
+2. **`normalizeElementType`** traduce el residuo al tipo mas cercano
+   (`table` -> `list`, `detail` -> `text`, ...). En la corrida donde el
+   prompt no alcanzo, las 8 pantallas sobrevivieron igual.
+
+Con solo el prompt, esa corrida habria perdido una pantalla. Con solo el
+traductor, el prompt seguiria invitando al error.
+
+**Si en el futuro se agrega otra lista cerrada al prompt, revisar primero si
+alguno de sus valores ya existe en otra lista del mismo prompt.**
+
 ## Como repetir la medicion
 
 Primero, que modelos existen hoy para una API key. Esta es la fuente

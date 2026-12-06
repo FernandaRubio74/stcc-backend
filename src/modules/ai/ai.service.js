@@ -82,10 +82,36 @@ async function requestStructuredJson(
 
   const result = schema.safeParse(parsed);
   if (!result.success) {
-    throw new AiResponseValidationError('La respuesta de la IA no cumple el contrato esperado para esta tarea');
+    throw new AiResponseValidationError('La respuesta de la IA no cumple el contrato esperado para esta tarea', {
+      issues: resumirIssues(result.error.issues),
+    });
   }
 
   return result.data;
+}
+
+/** Cuantos problemas de zod se guardan en el error. */
+const MAX_ISSUES = 10;
+
+/**
+ * Reduce los problemas de zod a algo logueable.
+ *
+ * Se guarda la RUTA del campo, el codigo y el mensaje; nunca el objeto
+ * recibido. Es la diferencia entre un log que dice "no cumple el contrato" y
+ * uno que dice "screens.3.visibleToRoles.0: invalid_enum_value", que se
+ * arregla sin reproducir nada.
+ *
+ * El mensaje de zod puede incluir el valor recibido en algunos codigos (ej.
+ * un enum invalido), y eso se quiere: es salida del modelo, no dato del
+ * usuario. Se recorta igual, para no volcar una respuesta entera en una
+ * linea de log.
+ */
+function resumirIssues(issues = []) {
+  return issues.slice(0, MAX_ISSUES).map((issue) => ({
+    path: issue.path.join('.'),
+    code: issue.code,
+    message: String(issue.message ?? '').slice(0, 200),
+  }));
 }
 
 /**

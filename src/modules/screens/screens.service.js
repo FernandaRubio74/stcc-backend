@@ -17,10 +17,17 @@ const { validateRoleCoverage, findUncoveredRoles } = require('./coverage');
 const { validateScreenReferences, findInvalidScreenReferences } = require('./coherence');
 const { aiScreenMapGenerationSchema, screensSchema, navigationSchema } = require('./screen.schema');
 const { SCREEN_MAP_SYSTEM_PROMPT, buildScreenMapUserContent } = require('./prompts');
-const { sanitizeScreensLayout, shouldRetryForLayout, bestOf } = require('./layoutRecovery');
+const {
+  sanitizeScreens,
+  sanitizeNavigation,
+  sanitizeScreensLayout,
+  shouldRetryForLayout,
+  bestOf,
+} = require('./layoutRecovery');
 const { logger } = require('../../common/utils/logger');
 const env = require('../../config/env');
 const { buildRefineUserContent } = require('../ai/refinePrompt');
+const { AiResponseValidationError } = require('../ai/ai.errors');
 const {
   NoApprovedApiSpecError,
   InvalidNavigationError,
@@ -211,7 +218,12 @@ async function requestScreenMapWithLayout(ai, { systemPrompt, userContent, conte
       // defecto de 90 s fallaba siempre (ver env.ai.timeoutLongTaskMs).
       timeoutMs: env.ai.timeoutLongTaskMs,
     });
-    return { ...sanitizeScreensLayout(screens), navigation };
+
+    // Tres niveles de validacion tolerante, de lo grave a lo cosmetico:
+    // la pantalla entera, la arista de navegacion, y el maquetado.
+    const { screens: validas, discarded } = sanitizeScreens(screens);
+    const { navigation: aristas } = sanitizeNavigation(navigation);
+    return { ...sanitizeScreensLayout(validas), discarded, navigation: aristas };
   };
 
   let resultado = await pedir();
@@ -220,11 +232,36 @@ async function requestScreenMapWithLayout(ai, { systemPrompt, userContent, conte
     logger.warn('screen_layout_invalido', {
       ...context,
       intento: 1,
+      pantallasDescartadas: resultado.discarded.length,
+      detalleDescartadas: resultado.discarded,
       pantallasSinMaquetado: resultado.failures.length,
       detalle: resultado.failures,
     });
     const reintento = await pedir();
     resultado = bestOf(resultado, reintento);
+  }
+
+  // Si no quedo NINGUNA pantalla, no hay mapa que guardar: ahi si es un
+  // fallo de contrato. Se lanza con los issues para que el log diga que
+  // campo incumplio (ver ai.errors.js).
+  if (resultado.screens.length === 0) {
+    throw new AiResponseValidationError(
+      'La respuesta de la IA no trajo ninguna pantalla valida para esta tarea',
+      { issues: resultado.discarded.flatMap((d) => d.issues) }
+    );
+  }
+
+  if (resultado.discarded.length > 0) {
+    // A diferencia del maquetado, esto SI es una perdida real: falta un
+    // pedazo del mapa. Se loguea como warn y no como error porque el mapa
+    // igual se guarda, y las aristas que apuntaban a esas pantallas se le
+    // avisan al usuario via findInvalidEdges.
+    logger.warn('screen_descartada', {
+      ...context,
+      pantallasDescartadas: resultado.discarded.map((d) => d.screen),
+      pantallasValidas: resultado.screens.length,
+      detalle: resultado.discarded,
+    });
   }
 
   if (resultado.failures.length > 0) {
