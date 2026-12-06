@@ -272,6 +272,59 @@ generacion de artefacto - es el default de `requestStructuredJson` - y
 `AI_TIMEOUT_MS` (90 s) queda para el chat del wizard, que mide 2-4 s y donde
 fallar rapido si es lo correcto.
 
+### Lo que un sintetico no reproduce: las reglas de negocio
+
+Subi el timeout de la etapa de pruebas dos veces y el error volvio dos veces.
+El motivo es que mi proyecto de prueba medía la escala equivocada.
+
+`deriveBusinessRules` (en `documents/spec.template.js`, que la etapa de
+pruebas reutiliza) genera una regla por **clave foranea**, una por **indice
+unico**, y una por **endpoint restringido por rol**. Mi sintetico tenia
+entidades con atributos sin `foreignKey` ni `indexes`, y endpoints sin
+`responses`, asi que devolvia **28 reglas**. Un proyecto que de verdad paso
+por las etapas de modelo de datos y API tiene **108**.
+
+Y eso importa porque el prompt pide **un caso de aceptacion y una fila de
+trazabilidad por cada regla**. Al corregir el sintetico, los mismos 51
+endpoints y 13 pantallas pasaron de 9.800 tokens a 21.000, y de 61-84 s a
+121-161 s:
+
+| Reglas derivadas | Tokens de salida | Tiempo |
+|---|---|---|
+| 28 (sintetico pobre) | ~9.800 | 61-84 s |
+| **108 (realista)** | **15.956 - 21.061** | **121-161 s** |
+
+Contra el tope de 16384 que tenia la etapa, eso es entre el **97% y el 128%**:
+a veces entraba raspando y a veces se truncaba. Una respuesta truncada no
+parsea, asi que el sintoma era un fallo **intermitente** - el mismo proyecto
+andaba o no segun la corrida.
+
+**La leccion, para la proxima vez que haya que medir una etapa:** un
+sintetico tiene que incluir las restricciones del modelo (claves foraneas,
+indices unicos) y las respuestas de los endpoints (401/403), no solo la
+cantidad de entidades y de endpoints. Lo que mueve el costo de esta etapa no
+es cuantas cosas hay, es cuantas REGLAS se derivan de como se relacionan.
+
+### La deuda que queda: 51 reglas redundantes
+
+De las 108 reglas, **51 son la misma restriccion repetida**: "la operacion
+METODO /ruta esta restringida por rol: responde 403...", una por endpoint. Y
+cada una se lleva un caso de aceptacion y una fila de trazabilidad.
+
+Pero el mismo prompt ya pide, por cada endpoint, un `endpointCases`
+con su descripcion de **acceso no autorizado**. Son el mismo contenido
+pedido dos veces, y duplican la salida de la etapa.
+
+Colapsarlas en una sola regla agregada - como ya se hace con el 401, que
+emite UNA regla global cuando todos los endpoints la tienen - bajaria la
+salida casi a la mitad, y con ella el tiempo. **Ese es el arreglo correcto a
+futuro: menos trabajo, no mas reloj.**
+
+No se hizo junto con el arreglo del tope porque `deriveBusinessRules` lo
+comparte el documento de especificacion, donde listar la restriccion endpoint
+por endpoint si tiene sentido, y porque cambia lo que exige el gate de
+cobertura. Es un cambio que necesita su propia medicion.
+
 ### El reintento condenado
 
 Subir el timeout no alcanza, y esto costo dos arreglos encontrar.

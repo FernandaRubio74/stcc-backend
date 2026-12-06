@@ -138,6 +138,34 @@ describe('generateTestPlan', () => {
     );
   });
 
+  test('pide un tope de salida que aguante un proyecto real, no el del borde', async () => {
+    // Medido contra Vertex el 2026-12-06 con 51 endpoints y 108 reglas de
+    // negocio derivadas: la salida fue de 15.956 a 21.061 tokens, o sea
+    // entre el 97% y el 128% del tope viejo de 16384. A veces entraba
+    // raspando y a veces se truncaba, y una respuesta truncada no parsea:
+    // el sintoma era un fallo intermitente que parecia aleatorio.
+    const { owner, project } = await crearProyectoListoParaPruebas();
+    const ai = fakeAi(FULL_COVERAGE_TEST_PLAN);
+
+    await testingService.generateTestPlan(project.id, owner.id, { ai });
+
+    const [params] = ai.requestStructuredJson.mock.calls[0];
+    expect(params.maxOutputTokens).toBeGreaterThanOrEqual(32768);
+  });
+
+  test('el ajuste con IA pide el mismo tope que la generacion', async () => {
+    // Un refine devuelve el plan COMPLETO, asi que pesa lo mismo que
+    // generarlo: si el tope se queda corto aca, el ajuste se trunca.
+    const { owner, project } = await crearProyectoListoParaPruebas();
+    await testingService.generateTestPlan(project.id, owner.id, { ai: fakeAi(FULL_COVERAGE_TEST_PLAN) });
+    const ai = fakeAi(FULL_COVERAGE_TEST_PLAN);
+
+    await testingService.refineTestPlan(project.id, owner.id, 'agrega un caso de carga', { ai });
+
+    const [params] = ai.requestStructuredJson.mock.calls[0];
+    expect(params.maxOutputTokens).toBeGreaterThanOrEqual(32768);
+  });
+
   test('crea la primera version DRAFT (versionNumber=1) con el plan devuelto por la IA', async () => {
     const { owner, project } = await crearProyectoListoParaPruebas();
 
