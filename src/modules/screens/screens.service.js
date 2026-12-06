@@ -19,6 +19,7 @@ const { aiScreenMapGenerationSchema, screensSchema, navigationSchema } = require
 const { SCREEN_MAP_SYSTEM_PROMPT, buildScreenMapUserContent } = require('./prompts');
 const { sanitizeScreensLayout, shouldRetryForLayout, bestOf } = require('./layoutRecovery');
 const { logger } = require('../../common/utils/logger');
+const env = require('../../config/env');
 const { buildRefineUserContent } = require('../ai/refinePrompt');
 const {
   NoApprovedApiSpecError,
@@ -205,6 +206,10 @@ async function requestScreenMapWithLayout(ai, { systemPrompt, userContent, conte
       userContent,
       schema: aiScreenMapGenerationSchema,
       maxOutputTokens: MAX_OUTPUT_TOKENS_MAPA,
+      // Esta es la generacion mas lenta de todas las etapas: cada pantalla
+      // trae su layout completo. Medida real: 102 s. Con el timeout por
+      // defecto de 90 s fallaba siempre (ver env.ai.timeoutLongTaskMs).
+      timeoutMs: env.ai.timeoutLongTaskMs,
     });
     return { ...sanitizeScreensLayout(screens), navigation };
   };

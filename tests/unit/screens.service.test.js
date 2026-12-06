@@ -9,6 +9,7 @@ const { PrismaClient } = require('@prisma/client');
 const { withFieldEncryption } = require('../../src/database/fieldEncryption');
 const projectsService = require('../../src/modules/projects/projects.service');
 const screensService = require('../../src/modules/screens/screens.service');
+const env = require('../../src/config/env');
 const {
   NoApprovedApiSpecError,
   MvpCoverageError,
@@ -165,6 +166,20 @@ describe('generateScreenMap', () => {
     expect(draft.screens).toEqual(VALID_SCREENS.map((s) => ({ ...s, layout: null })));
     expect(draft.diagram).toContain('flowchart TD');
     expect(draft.createdById).toBe(owner.id);
+  });
+
+  test('pide la generacion con el timeout largo, no con el de 90 s por defecto', async () => {
+    // Medido contra Vertex el 2026-12-06: la generacion real tarda ~102 s.
+    // Con el timeout por defecto el primer intento se cortaba, el reintento
+    // necesitaba lo mismo y la etapa moria con AiTimeoutError.
+    const { owner, project } = await crearProyectoConContextoAprobado();
+    const ai = fakeAi(VALID_SCREENS);
+
+    await screensService.generateScreenMap(project.id, owner.id, { ai });
+
+    const [params] = ai.requestStructuredJson.mock.calls[0];
+    expect(params.timeoutMs).toBe(env.ai.timeoutLongTaskMs);
+    expect(params.timeoutMs).toBeGreaterThan(env.ai.timeoutMs);
   });
 
   test('regenerar mientras sigue en DRAFT actualiza la misma version (no crea una nueva)', async () => {
